@@ -113,7 +113,7 @@ def validate_context(data, profile, home):
         raise ValueError('Required filesystem scope missing')
 
 
-def verify_context(executable, home, worker, env):
+def verify_context(executable, home, worker, env, prompt="Fictional offline context check only."):
     def metadata(*args):
         result = subprocess.run([str(executable), *args], cwd=worker, env=env,
                                 capture_output=True, timeout=30)
@@ -126,8 +126,9 @@ def verify_context(executable, home, worker, env):
     if (any(observed.get(n) != "false" for n in DISABLED_FEATURES)
             or observed.get("skip_host_skill_discovery") != "true"):
         raise ValueError("Unexpected tool capabilities")
-    data = json.loads(metadata("debug","prompt-input","Fictional offline context check only."))
+    data = json.loads(metadata("debug","prompt-input",prompt))
     validate_context(data, home / "config.toml", home)
+    return data
 
 
 def probe(executable, root, mode):
