@@ -1,0 +1,34 @@
+# Reflex
+
+Motor offline para planificar comparaciones de documentación y resumir resultados ya revisados. Cada proyecto conserva sus casos y criterios. Brain y los proveedores son opcionales para estas operaciones. No instalar el paquete homónimo de PyPI.
+
+Desde el checkout de Reflex con Python 3.12, ejecutar `python -I -S -B . doctor`. Desde un proyecto vecino usar `python -I -S -B ../reflex doctor`. Para leer un plan desde stdin usar `-` en lugar de su ruta. El código de salida 2 indica entrada inválida. Los comandos no generan historial, no acceden a cuentas y no ejecutan agentes. Un plan nunca autoriza una campaña.
+
+| Operación | Salida |
+|---|---|
+| `doctor` | Capacidades del proceso offline. No verifica autenticación ni aislamiento del proveedor. |
+| `list plan.json` | Casos declarados del plan validado. |
+| `plan plan.json` | Identidad del plan y orden de intentos A/B alternado por repetición. |
+| `compare plan.json rows.json` | Totales de entrada incluida caché, aciertos, éxito al menos una vez y en todas, ahorro y señal orientativa. |
+
+Una respuesta JSON por stdout. Salida 2 ante entrada inválida. Nunca crea informes ni ejecuta modelos. El supervisor interpreta la señal y mantiene la evidencia aparte. No existe un comando de ejecución de proveedor en esta versión.
+
+Ejemplo sintético con dos fuentes. Los nombres de control representan versiones fijadas por el adaptador. Usar revisiones inmutables y huellas reales de variantes en el paquete de proyecto.
+
+```json
+{"version":1,"sources":{"app":"v1","docs":"v3"},"cases":["example"],
+ "variants":[{"id":"A","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+             {"id":"B","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],
+ "repetitions":2,"max_runs":4,"threshold_pct":10,
+ "controls":{"provider":"fixture","model":"fixture","effort":"fixture","client":"fixture",
+             "tools":"fixture","limits":"fixture","rubric":"fixture","environment":"fixture"}}
+```
+
+Para comparar, entregar una lista JSON con una fila por paso. Cada fila lleva `id` del paso, `plan_sha256`, `controls` observado, `evidence_sha256` del registro único de ejecución, `task_verdict` (pass, fail o null) e `input_tokens` (entero positivo o null). Ver [pruebas ejecutables](test_cli.py). El adaptador deberá comprobar los artefactos reales, procedencia, versiones, límites y revisión antes de emitir filas. El núcleo comprueba coherencia declarada, no autenticidad. Una falta de datos o un fallo impiden una señal favorable. No hay adopción automática. El límite de 40 intentos por plan se conserva del piloto.
+
+
+Verificar con `python -I -S -B test_cli.py` y `python -I -S -B test_comparison.py`. La identidad del plan cubre su JSON normalizado. El consumidor debe fijar y verificar la versión del motor por separado. Para comparar, conservar todos los intentos y sus controles reales. No presentar datos sintéticos como mediciones.
+
+## Mantenimiento
+
+Revisar cambios al cálculo con casos positivos, negativos e incompletos. Validar entradas antes de agregar. Evitar dependencias de proyectos, cuotas, datos personales o respuestas de evaluaciones. Una versión nueva se adopta explícitamente en cada proyecto. La versión 0.1.0 no incluye ejecución de modelos ni aislamiento del proceso.
