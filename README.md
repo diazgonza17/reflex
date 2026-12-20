@@ -33,6 +33,10 @@ Verificar con `python -I -S -B test_cli.py` y `python -I -S -B test_comparison.p
 
 [Evaluaciones de documentación de Guitracker](https://github.com/diazgonza17/guitracker/tree/main/evals) incluye una integración de ejemplo con dos casos y pruebas sintéticas. Los casos viven en el proyecto que los mantiene.
 
+## Diagnóstico opcional
+
+En la rama principal, [pruebas de procesos y permisos en Windows](runtime/README.md). Se ejecutan por separado y no son necesarias para comparar resultados.
+
 ## Mantenimiento
 
 Revisar cambios al cálculo con casos positivos, negativos e incompletos. Validar entradas antes de agregar. Evitar dependencias de proyectos, cuotas, datos personales o respuestas de evaluaciones. Una versión nueva se adopta explícitamente en cada proyecto. La versión 0.1.1 no incluye ejecución de modelos ni aislamiento del proceso.
