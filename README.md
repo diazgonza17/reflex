@@ -1,6 +1,6 @@
 # Reflex
 
-Motor offline para planificar comparaciones de documentación y resumir resultados ya revisados. Cada proyecto conserva sus casos y criterios. Brain y los proveedores son opcionales para estas operaciones. No instalar el paquete homónimo de PyPI.
+Motor offline para planificar comparaciones de documentación y resumir resultados ya revisados. Cada proyecto conserva sus casos y criterios. Funciona sin cuentas de proveedores ni servicios externos. No instalar el paquete homónimo de PyPI.
 
 Desde el checkout de Reflex con Python 3.12, ejecutar `python -I -S -B . doctor`. Desde un proyecto vecino usar `python -I -S -B ../reflex doctor`. Para leer un plan desde stdin usar `-` en lugar de su ruta. El código de salida 2 indica entrada inválida. Los comandos no generan historial, no acceden a cuentas y no ejecutan agentes. Un plan nunca autoriza una campaña.
 
@@ -29,6 +29,14 @@ Para comparar, entregar una lista JSON con una fila por paso. Cada fila lleva `i
 
 Verificar con `python -I -S -B test_cli.py` y `python -I -S -B test_comparison.py`. La identidad del plan cubre su JSON normalizado. El consumidor debe fijar y verificar la versión del motor por separado. Para comparar, conservar todos los intentos y sus controles reales. No presentar datos sintéticos como mediciones.
 
+## Ejemplo de uso
+
+[Evaluaciones de documentación de Guitracker](https://github.com/diazgonza17/guitracker/tree/main/evals) incluye una integración de ejemplo con dos casos y pruebas sintéticas. Los casos viven en el proyecto que los mantiene.
+
 ## Mantenimiento
 
-Revisar cambios al cálculo con casos positivos, negativos e incompletos. Validar entradas antes de agregar. Evitar dependencias de proyectos, cuotas, datos personales o respuestas de evaluaciones. Una versión nueva se adopta explícitamente en cada proyecto. La versión 0.1.0 no incluye ejecución de modelos ni aislamiento del proceso.
+Revisar cambios al cálculo con casos positivos, negativos e incompletos. Validar entradas antes de agregar. Evitar dependencias de proyectos, cuotas, datos personales o respuestas de evaluaciones. Una versión nueva se adopta explícitamente en cada proyecto. La versión 0.1.1 no incluye ejecución de modelos ni aislamiento del proceso.
+
+## Licencia
+
+[MIT](LICENSE) · 2026 diazgonza17.

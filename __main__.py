@@ -108,7 +108,7 @@ def compare(spec, prepared, rows):
 
 def command(args):
     if args == ['doctor']:
-        return dict(engine='reflex', release='0.1.0', scope='offline', commands=['doctor','list','plan','compare'])
+        return dict(engine='reflex', release='0.1.1', scope='offline', commands=['doctor','list','plan','compare'])
     require(len(args) in (2, 3) and args[0] in ('list','plan','compare')
             and len(args) == (3 if args[0] == 'compare' else 2), 'usage')
     spec = read(args[1])
