@@ -11,7 +11,7 @@ Desde el checkout de Reflex con Python 3.12, ejecutar `python -I -S -B . doctor`
 | `plan plan.json` | Identidad del plan y orden de intentos A/B alternado por repetición. |
 | `compare plan.json rows.json` | Totales de entrada incluida caché, aciertos, éxito al menos una vez y en todas, ahorro y señal orientativa. |
 
-Una respuesta JSON por stdout. Salida 2 ante entrada inválida. Nunca crea informes ni ejecuta modelos. El supervisor interpreta la señal y mantiene la evidencia aparte. No existe un comando de ejecución de proveedor en esta versión.
+Una respuesta JSON por stdout. Salida 2 ante entrada inválida. Nunca crea informes ni ejecuta modelos. El supervisor interpreta la señal y mantiene la evidencia aparte. Estas cuatro operaciones son exclusivamente offline.
 
 Ejemplo sintético con dos fuentes. Los nombres de control representan versiones fijadas por el adaptador. Usar revisiones inmutables y huellas reales de variantes en el paquete de proyecto.
 
@@ -28,6 +28,10 @@ Para comparar, entregar una lista JSON con una fila por paso. Cada fila lleva `i
 
 
 Verificar con `python -I -S -B test_cli.py` y `python -I -S -B test_comparison.py`. La identidad del plan cubre su JSON normalizado. El consumidor debe fijar y verificar la versión del motor por separado. Para comparar, conservar todos los intentos y sus controles reales. No presentar datos sintéticos como mediciones.
+
+## Trabajo en equipo
+
+La [guía de colaboración](TEAM.md) distribuye responsabilidades, explica cómo actualizar el motor y propone qué conservar y cómo presentar una decisión. La [interfaz experimental de Windows](runtime/README.md) tiene una autorización separada.
 
 ## Ejemplo de uso
 
