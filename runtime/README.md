@@ -23,3 +23,25 @@ El adaptador del proyecto llama a `trial.py`. Ejecutar `python -I -S -B runtime/
 - Cada invocación en vivo consume una única posición antes de iniciar Codex. Un fallo no libera esa posición. No ejecutar en paralelo. La segunda necesita el recibo devuelto por la primera y revisión de los resultados. El supervisor bloquea cambios de alcance y errores de captura. El juicio semántico queda a cargo del revisor.
 - Guardar el recibo fuera de la carpeta de evidencias para verificar después. Es una huella de integridad, no una firma. Las capturas privadas quedan bajo `%LOCALAPPDATA%/Reflex/trials` y pueden contener datos sensibles. No publicar. Si el proceso se interrumpe antes de sellar, conservar el intento incompleto para revisión.
 - Los límites de segundos y bytes se aplican al proceso. Tokens y cuotas se observan entre intentos. La última ejecución puede superar el umbral. El saldo refleja toda la cuenta. La ausencia de ambas ventanas verificables bloquea el inicio.
+
+## Lanzador de varios proveedores
+
+`launch.py`, `providers.py` y `record.py` ejecutan una secuencia fija de intentos con Codex y Claude, de a uno. Se usan desde un adaptador del proyecto. No tienen comando propio. `trial.py` y los demás módulos conservan su contenido para quienes los fijan por huella. Probar con `python -I -S -B runtime/test_launch.py`, sin cuentas, red ni modelos. Las pruebas del lanzador requieren Windows.
+
+| Función | Qué hace |
+|---|---|
+| `plan` | Congela casos, orden, tiempos, clientes, límites y huellas del runtime. No autoriza. |
+| `dispatch("check", …)` | Prepara la copia y consulta el cliente, la sesión y la cuota. No ocupa el turno. |
+| `dispatch("run", …)` | Exige la huella aprobada y el recibo de liberación anterior. Ocupa el turno antes de iniciar el cliente. |
+| `verify`, `status` | Repiten el resumen desde la evidencia y muestran los turnos usados. |
+| `attach` | Copia una vez archivos originales después del sellado, con huella y tamaño en píxeles. |
+| `release` | Registra seguir o detener, con responsable y motivo. Tras un bloqueo exige una nueva autorización. |
+| `recover` | Sella como interrumpido un turno que quedó abierto. No lo libera para repetir. |
+| `outbox` | Entrega los archivos cambiados de un intento sin bloqueos para verificarlos en otra copia. |
+
+- Un turno usado no se repite. Tiempo, bytes, alcance, eventos desconocidos, herramientas inesperadas, uso de crédito extra o pérdida del observador bloquean. `needs_review` significa que se puede revisar, no que el resultado sea correcto.
+- El observador registra cambios consumados, incluso revertidos. No ve intentos denegados de procesos hijos ni atribuye autores. `trace_complete` queda siempre en null.
+- Codex usa el perfil MXC de `probe.py`. Claude corre con `--restricted` y solo herramientas de archivos, porque el cliente revisado (2.1.354) informa que su aislamiento de Windows no está disponible. Ese alcance lo aplica el cliente, no el sistema operativo. Validarlo con archivos ficticios antes de confiar en él.
+- Claude necesita un `CLAUDE_CONFIG_DIR` propio con sesión iniciada por su titular. `--bare` no sirve con suscripción. Las claves de API no pasan al proceso. No hay una consulta de cuota documentada, por eso se usa `manual_quota` con una lectura de menos de 15 minutos.
+- Los adaptadores se escribieron con la ayuda y la documentación de los clientes. Claude 2.1.354 completó una secuencia real de cinco turnos. Codex todavía no se probó en este lanzador. Un formato nuevo bloquea el intento.
+- Ejecutar el supervisor desde una terminal común. Una aplicación empaquetada puede ver otra copia de `%LOCALAPPDATA%`. Con Codex 0.167.0-alpha.3.2, `codex debug prompt-input` quedó colgado al azar en 7 de 30 llamadas, sin salida y sin causa identificada. El lanzador repite hasta cuatro veces solo esos controles previos. Una ejecución nunca se repite. Falta saber si `codex exec` puede colgarse igual, y en ese caso el turno se consume por tiempo.
