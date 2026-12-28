@@ -54,5 +54,5 @@ El adaptador del proyecto llama a `trial.py`. Ejecutar `python -I -S -B runtime/
 - No aísla. Las pruebas ejecutan código que el agente pudo editar, con los permisos del usuario. No reciben variables con credenciales y su perfil de usuario apunta a una carpeta vacía. Usarlo solo con casos propios y revisar el resultado.
 - `claude_tests.py` agrega la acción al adaptador de Claude sin editar `providers.py`. Mantiene bloqueada la consola. Si el servidor no se conecta, el intento queda bloqueado.
 - La huella de `launch.py` no cubre estos dos módulos. El adaptador del proyecto debe incluir `claude_tests.fingerprint(...)` en el `contract` del plan.
-- Falta conectarlo a Codex. Para comparar parejo habría que quitarle además su terminal, y no está comprobado que pueda leer y editar sin ella.
+- No está conectado a Codex, que ya puede correr pruebas en su terminal. Sumarlo solo si un proyecto lo necesita.
 - Claude 2.1.354 lo usó en un intento real el 23/12/2026. El cliente se conectó, llamó a la acción una vez y no hubo eventos desconocidos. Las pruebas pasaron en esa llamada, así que falta ver a un agente corregir a partir de un fallo.
