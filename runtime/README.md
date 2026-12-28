@@ -45,3 +45,14 @@ El adaptador del proyecto llama a `trial.py`. Ejecutar `python -I -S -B runtime/
 - Claude necesita un `CLAUDE_CONFIG_DIR` propio con sesión iniciada por su titular. `--bare` no sirve con suscripción. Las claves de API no pasan al proceso. No hay una consulta de cuota documentada, por eso se usa `manual_quota` con una lectura de menos de 15 minutos.
 - Los adaptadores se escribieron con la ayuda y la documentación de los clientes. Claude 2.1.354 completó una secuencia real de cinco turnos. Codex todavía no se probó en este lanzador. Un formato nuevo bloquea el intento.
 - Ejecutar el supervisor desde una terminal común. Una aplicación empaquetada puede ver otra copia de `%LOCALAPPDATA%`. Con Codex 0.167.0-alpha.3.2, `codex debug prompt-input` quedó colgado al azar en 7 de 30 llamadas, sin salida y sin causa identificada. El lanzador repite hasta cuatro veces solo esos controles previos. Una ejecución nunca se repite. Falta saber si `codex exec` puede colgarse igual, y en ese caso el turno se consume por tiempo.
+
+## Correr pruebas durante una evaluación
+
+`run_tests.py` le da al agente una sola acción, `run_tests`, sin argumentos. Es un servidor MCP local que vive mientras dura el intento. El comando y el tiempo máximo (hasta 100 segundos) los fija el proyecto en un JSON con `command` y `seconds`. Cualquier proveedor recibe la misma acción y la misma respuesta. Probar con `python -I -S -B runtime/test_run_tests.py`.
+
+- Cada llamada copia la carpeta del agente y corre ahí. Los archivos que generan las pruebas no cuentan como cambios.
+- No aísla. Las pruebas ejecutan código que el agente pudo editar, con los permisos del usuario. No reciben variables con credenciales y su perfil de usuario apunta a una carpeta vacía. Usarlo solo con casos propios y revisar el resultado.
+- `claude_tests.py` agrega la acción al adaptador de Claude sin editar `providers.py`. Mantiene bloqueada la consola. Si el servidor no se conecta, el intento queda bloqueado.
+- La huella de `launch.py` no cubre estos dos módulos. El adaptador del proyecto debe incluir `claude_tests.fingerprint(...)` en el `contract` del plan.
+- Falta conectarlo a Codex. Para comparar parejo habría que quitarle además su terminal, y no está comprobado que pueda leer y editar sin ella.
+- Claude 2.1.354 lo usó en un intento real el 23/12/2026. El cliente se conectó, llamó a la acción una vez y no hubo eventos desconocidos. Las pruebas pasaron en esa llamada, así que falta ver a un agente corregir a partir de un fallo.
