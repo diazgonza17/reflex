@@ -1,0 +1,179 @@
+"""suite.py, sources.py and reserved.py with a fictional project and client. No accounts, network or models."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import launch
+import reserved
+import sources
+import suite
+from test_launch import FakeClaude, reading
+
+GUIDE = "# Guide\n## Rules\n- Alpha: a\n  - inside\n- Beta: b\n### Deep\nx\n## End\n| 5 | five |\n| 52 | other |\n"
+say = lambda *do: json.dumps(dict(do=do))
+
+
+def git(folder, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false",
+                    "-C", str(folder), *args], check=True, capture_output=True)
+
+
+class Extract(unittest.TestCase):
+    def test_title_item_and_row(self):
+        self.assertEqual(sources.extract(GUIDE, dict(title="Rules")),
+                         "## Rules\n- Alpha: a\n  - inside\n- Beta: b\n### Deep\nx")
+        self.assertEqual(sources.extract(GUIDE, dict(title="Rules", item="Alpha:")), "- Alpha: a\n  - inside")
+        self.assertEqual(sources.extract(GUIDE, dict(row="5")), "| 5 | five |")
+
+    def test_missing_or_repeated_stops(self):
+        for content, pick in ((GUIDE, dict(title="None")), (GUIDE+"## Rules\n", dict(title="Rules")),
+                              (GUIDE, dict(title="Rules", item="Gamma")), (GUIDE, dict(row="9"))):
+            with self.assertRaises(sources.Missing):
+                sources.extract(content, pick)
+
+    def test_patterns(self):
+        self.assertTrue(sources.chosen("src/a/b.ts", ["src/*", "!*.png"]))
+        self.assertFalse(sources.chosen("src/a/b.png", ["src/*", "!*.png"]))
+
+
+class Project(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.repo, self.state = self.root/"app", self.root/"state"
+        (self.repo/"evals").mkdir(parents=True)
+        for name, content in (("guide.md", GUIDE), ("code.py", "value = 1\n"), ("secret.txt", "no")):
+            (self.repo/name).write_bytes(content.encode())
+        git(self.root, "init", "-q", str(self.repo))
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-qm", "first")
+        self.commit = sources.git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        self.prompts = dict(Q1=say(), Q2=say(), E1=say(["edit", "code.py", "value = 2\n"]))
+
+    def suite(self):
+        questions = [dict(id=n, prompt=self.prompts[n], criteria="SECRET") for n in ("Q1", "Q2")]
+        case = dict(id="E1", prompt=self.prompts["E1"], editable=["code.py"], criteria="SECRET",
+                    sources={".": {"guide.md": [dict(title="Rules")]}}, code={".": ["code.py"]},
+                    pending=[dict(repo=".", file="code.py", text="value = 1", why="Still one")],
+                    checks=dict(command=[sys.executable, "-B", "check.py"], seconds=20, files=["secret.txt"], runs=[
+                        dict(name="solution", changes=["code.py"], add={"check.py": "check.py"}, expect="pass"),
+                        dict(name="original", changes=[], add={"check.py": "check.py"}, expect="fail")]))
+        data = dict(name="demo", model="fixture-1", effort="low", min_remaining_pct=10, repos={".": self.commit},
+                    sets=[dict(file="questions.json", seconds=20, files={".": ["*.md"]}),
+                          dict(file="case.json", seconds=20, files={".": ["*.py"]})])
+        (self.repo/"evals/check.py").write_text("import runpy\nassert runpy.run_path('code.py')['value'] == 2\nassert open('secret.txt').read() == 'no'\n")
+        for name, value in (("questions.json", dict(cases=questions)), ("case.json", case), ("suite.json", data)):
+            (self.repo/"evals"/name).write_text(json.dumps(value), encoding="utf8")
+        return suite.Suite(self.repo/"evals/suite.json")
+
+    def go(self, approved=None):
+        made = self.suite()
+        spec, tasks = made.plan(Path(sys.executable))
+        client = lambda setting: FakeClaude(sys.executable, self.root/"profile", reading())
+        lines = []
+        ok = suite.run(made, spec, tasks, approved or launch.identity(spec), client, self.state, lines.append)
+        return ok, made, spec, tasks, [json.loads(line) for line in lines]
+
+    def test_agent_gets_fixed_files_without_criteria(self):
+        (self.repo/"code.py").write_text("value = 9\n")
+        made = self.suite()
+        task = made.task(made.cases["E1"])
+        self.assertEqual(task["files"]["code.py"], b"value = 1\n")
+        self.assertEqual(sorted(task["files"]), ["code.py", "guide.md"])
+        self.assertNotIn(b"End", task["files"]["guide.md"])
+        self.assertNotIn("SECRET", json.dumps([task["prompt"], sorted(task["files"])]))
+
+    def test_run_grade_and_never_repeat(self):
+        ok, made, spec, tasks, lines = self.go()
+        self.assertTrue(ok, lines)
+        self.assertEqual([x["slot"] for x in lines], ["Q1", "Q2", "E1"])
+        self.assertEqual(self.go()[4], [])
+        root, ran, receipt = suite.stored(self.state, spec, "E1")
+        changed = launch.outbox(ran, "E1", receipt, root)
+        ground = made.ground(made.cases["E1"], tasks["E1"]["files"])
+        result = suite.grade(made.cases["E1"], ground, changed, self.repo, self.repo/"evals", self.state)
+        self.assertTrue(all(r["as_expected"] for r in result.values()), result)
+        self.assertIn("+value = 2", suite.difference(tasks["E1"]["files"], changed))
+
+    def test_block_stops_until_authorized(self):
+        self.prompts["Q1"] = say(["edit", "guide.md"])
+        ok, _, spec, _, lines = self.go()
+        self.assertFalse(ok)
+        self.assertEqual((len(lines), lines[0]["status"]), (1, "blocked"))
+        with self.assertRaisesRegex(ValueError, "blocked_case_needs_authorization"):
+            self.go()
+
+    def test_approval_and_changed_inputs(self):
+        with self.assertRaisesRegex(ValueError, "exact_approval_required"):
+            self.go(approved="0"*64)
+        before = launch.identity(self.suite().plan(Path(sys.executable))[0])
+        self.prompts["Q2"] = say(["sleep", "0"])
+        self.assertNotEqual(before, launch.identity(self.suite().plan(Path(sys.executable))[0]))
+
+    def test_news(self):
+        made = self.suite()
+        look = lambda: "\n".join(sources.review(made.cases["E1"], made.repos, made.commits, "HEAD"))
+        self.assertEqual(look(), "")
+        (self.repo/"guide.md").write_bytes(b"new line\n"+GUIDE.encode())
+        git(self.repo, "commit", "-qam", "moved")
+        self.assertEqual(look(), "")
+        (self.repo/"guide.md").write_bytes(GUIDE.replace("Beta: b", "Beta: c").encode())
+        (self.repo/"code.py").write_bytes(b"value = 2\n")
+        git(self.repo, "commit", "-qam", "changed")
+        for text in ("Changed: guide.md", "Code changed: code.py", "MAY BE DONE"):
+            self.assertIn(text, look())
+        (self.repo/"guide.md").write_bytes(b"# Empty\n")
+        git(self.repo, "commit", "-qam", "gone")
+        self.assertIn("STOP", look())
+
+    @unittest.skipUnless(sys.platform == "win32", "junctions")
+    def test_linked_dependencies_survive(self):
+        modules = self.repo/"node_modules"
+        modules.mkdir()
+        (modules/"keep.txt").write_text("x")
+        with suite.workshop(self.state, modules) as folder:
+            self.assertTrue((folder/"node_modules/keep.txt").exists())
+        self.assertFalse(folder.exists())
+        self.assertTrue((modules/"keep.txt").exists())
+
+
+class Reserved(unittest.TestCase):
+    """The full circuit with scripted answers instead of sessions."""
+    def batch(self, folder, answers):
+        made = object.__new__(reserved.Batch)
+        made.prompts = dict.fromkeys(reserved.ROLES, "<pregunta>")
+        made.criteria, made.files = dict(R1="a", R2="b"), {"doc.md": b"The sky is blue today."}
+        made.used, made.plan, made.id, made.minimum = [], dict(x=1), "id", 1
+        made.folder, made.args = Path(folder), argparse.Namespace(approved="id", batch="t")
+        made.session = lambda stage, prompt, material=None: answers[stage]
+        return made
+
+    def test_circuit(self):
+        case = lambda key, quote: dict(criterio=key, pregunta="PRIVATE?", respuesta="blue", requisitos=["a", "b"],
+                                       falla="red", fuentes=[dict(ruta="doc.md", frase=quote)])
+        marks = [dict(cumple=True, frase="It is blue")]*2
+        answers = {"autor": json.dumps(dict(casos=[case("R1", "sky is blue"), case("R2", "not there")])),
+                   "revisor": json.dumps(dict(casos=[dict(criterio=k, decision="aprobado", motivo="") for k in ("R1", "R2")])),
+                   "p-r1": "It is blue.",
+                   "corrector": json.dumps(dict(casos=[dict(criterio="R1", requisitos=marks, cae_en_falla=False,
+                                                            dudoso=False, motivo="", errores_aparte="")]))}
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as shown:
+            self.batch(folder, answers).run()
+            page = (Path(folder)/"revision.md").read_text("utf8")
+        self.assertIn('"R1": "aprobado"', shown.getvalue())
+        self.assertIn('"descartados": ["R2"]', shown.getvalue())
+        self.assertNotIn("PRIVATE", shown.getvalue())
+        self.assertIn("PRIVATE", page)
+
+
+if __name__ == "__main__":
+    unittest.main()

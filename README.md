@@ -1,6 +1,13 @@
 # Reflex
 
-Motor offline para planificar comparaciones de documentación y resumir resultados ya revisados. Cada proyecto conserva sus casos y criterios. Funciona sin cuentas de proveedores ni servicios externos. No instalar el paquete homónimo de PyPI.
+Herramientas para evaluar cómo trabajan los agentes sobre un proyecto. Cada proyecto conserva sus casos y criterios, y Reflex aporta la forma de correrlos y compararlos. No instalar el paquete homónimo de PyPI.
+
+| Parte | Para qué | Necesita |
+|---|---|---|
+| Motor offline, en esta página | Planificar comparaciones de documentación y resumir resultados ya revisados | Python 3.12. Sin cuentas ni servicios externos |
+| [Evaluaciones con agentes](runtime/README.md#correr-las-evaluaciones-de-un-proyecto), experimental | Correr los casos de un proyecto con Claude, sobre versiones fijas | Windows, una suscripción de Claude y una autorización por tanda |
+
+## Motor offline
 
 Desde el checkout de Reflex con Python 3.12, ejecutar `python -I -S -B . doctor`. Desde un proyecto vecino usar `python -I -S -B ../reflex doctor`. Para leer un plan desde stdin usar `-` en lugar de su ruta. El código de salida 2 indica entrada inválida. Los comandos no generan historial, no acceden a cuentas y no ejecutan agentes. Un plan nunca autoriza una campaña.
 

@@ -1,4 +1,46 @@
-# Diagnóstico opcional de procesos
+# Evaluaciones con agentes en Windows
+
+Interfaz experimental, separada del motor offline. Tiene un comando para correr las evaluaciones de un proyecto, otro para preguntas reservadas y las piezas que usan.
+
+## Correr las evaluaciones de un proyecto
+
+El proyecto tiene un `suite.json` con sus versiones fijas, el modelo y sus casos. No necesita un lanzador propio. Desde la carpeta que contiene los repositorios:
+
+```bash
+python -I -S -B reflex/runtime/suite.py news proyecto/evals/suite.json
+python -I -S -B reflex/runtime/suite.py plan proyecto/evals/suite.json --client "$CLIENT"
+python -I -S -B reflex/runtime/suite.py run proyecto/evals/suite.json --client "$CLIENT" --quota cuota.json --approved "$PLAN"
+python -I -S -B reflex/runtime/suite.py show proyecto/evals/suite.json --client "$CLIENT" --case ID
+python -I -S -B reflex/runtime/suite.py grade proyecto/evals/suite.json --client "$CLIENT" --case ID
+```
+
+| Acción | Qué hace |
+|---|---|
+| `news` | Trae lo último publicado, sin tocar la carpeta de trabajo, y avisa qué fuentes o código cambiaron y si la tarea parece hecha. |
+| `plan` | Muestra casos, tiempos y el identificador que hay que aprobar. No inicia nada. |
+| `check` | Controla cliente, sesión y cuota con el primer caso sin usar. |
+| `run` | Corre en orden los casos sin usar. Se detiene ante el primer bloqueo. Con otra lectura de cuota sigue donde quedó. |
+| `status`, `show` | Muestran los casos usados, y la respuesta con sus cambios. |
+| `grade` | Corre las comprobaciones del proyecto en copias aparte. Ejecuta código que escribió el agente, así que primero hay que leer el cambio. |
+| `resume` | Registra una autorización nueva para seguir después de un caso bloqueado. |
+
+- Las copias salen de Git, en las versiones de `repos`. Las claves son `.` para el propio repositorio o el nombre de una carpeta hermana. Lo que haya sin publicar en la carpeta de trabajo no entra.
+- Cada elemento de `sets` nombra un archivo con uno o varios casos y puede dar valores comunes. Un caso tiene `id`, `prompt` o `prompt_file`, `seconds`, `files` (patrones, con `!` para excluir), `sources` (partes de un documento por título, ítem o fila) y `editable` (lista exacta de archivos). Los criterios se quedan en el proyecto y nunca viajan.
+- `checks` fija el comando de prueba y, para cada corrida, qué cambios del agente se aplican y si tiene que pasar o fallar. `checks.files` suma archivos que solo necesitan las pruebas. `checks.link` enlaza las dependencias ya instaladas, sin copiarlas.
+- Un cambio en los casos, las versiones o el comando cambia el identificador. Otra vuelta de lo mismo usa `--round` y otra aprobación. Un caso terminado espera el juicio de una persona.
+- [Guitracker](https://github.com/diazgonza17/guitracker/tree/main/evals) tiene un ejemplo. Probar con `python -I -S -B runtime/test_suite.py`, sin cuentas ni modelos.
+
+### Preguntas reservadas
+
+`reserved.py` encadena un autor que escribe preguntas, un revisor, un participante por pregunta y un corrector. En pantalla solo muestra pasos y resultados por criterio, así quien mejora la documentación no ve las preguntas. El proyecto declara en `reserved` la guía con criterios e instrucciones, las preguntas ya usadas, los documentos y los tiempos.
+
+```bash
+python -I -S -B reflex/runtime/reserved.py plan proyecto/evals/suite.json --batch NOMBRE --revision COMMIT --client "$CLIENT" --private CARPETA
+```
+
+La carpeta privada tiene que estar fuera del repositorio. `run` pide `--approved` y `--quota`, no repite pasos y deja `revision.md` para la revisión humana.
+
+## Diagnóstico opcional de procesos
 
 En Windows con Python 3.12 y el cliente nativo de Codex, desde la raíz de Reflex:
 
@@ -26,7 +68,7 @@ El adaptador del proyecto llama a `trial.py`. Ejecutar `python -I -S -B runtime/
 
 ## Lanzador de varios proveedores
 
-`launch.py`, `providers.py` y `record.py` ejecutan una secuencia fija de intentos con Codex y Claude, de a uno. Se usan desde un adaptador del proyecto. No tienen comando propio. `trial.py` y los demás módulos conservan su contenido para quienes los fijan por huella. Probar con `python -I -S -B runtime/test_launch.py`, sin cuentas, red ni modelos. Las pruebas del lanzador requieren Windows.
+`launch.py`, `providers.py` y `record.py` ejecutan una secuencia fija de intentos con Codex y Claude, de a uno. `suite.py` y `reserved.py` los usan, y también se pueden llamar desde un adaptador propio. `trial.py` y los demás módulos conservan su contenido para quienes los fijan por huella. Probar con `python -I -S -B runtime/test_launch.py`, sin cuentas, red ni modelos. Las pruebas del lanzador requieren Windows.
 
 | Función | Qué hace |
 |---|---|
