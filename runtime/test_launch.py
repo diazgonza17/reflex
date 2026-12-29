@@ -15,6 +15,7 @@ import zlib
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import guides
 import launch as l
 import providers as p
 import record
@@ -349,6 +350,50 @@ class Adapters(Base):
         self.assertEqual(command[command.index("--add-dir")+1], str(worker/"docs"))
         rules = json.loads(command[command.index("--settings")+1])["permissions"]
         self.assertEqual(rules["allow"], ["Edit(./src/a.ts)", "Edit(./src/new.ts)"])
+        # The start folder is added too, which loads its own CLAUDE.md. The sibling's stays out.
+        added = [command[i+1] for i, part in enumerate(command) if part == "--add-dir"]
+        self.assertEqual(added, [str(worker/"docs"), str(worker/"app")])
+        self.assertEqual(made["env"]["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"], "1")
+        self.assertEqual(json.loads(command[command.index("--settings")+1])["claudeMdExcludes"],
+                         [(worker/"docs").as_posix()+"/**"])
+        self.assertEqual(made["checks"]["guides"], [])
+
+    def test_claude_subfolders_are_not_siblings(self):
+        worker = l.materialize(FILES, self.temp/"w")
+        with patch.object(p, "inherited_guides", return_value=[]):
+            with p.Claude(self.exe, self.temp/"home").session(self.temp, worker, worker,
+                    dict(self.spec["cases"]["E"], cwd="."), self.spec["setups"]["Y"]) as made:
+                command = made["command"]
+        self.assertEqual(command.count("--add-dir"), 1)
+        self.assertEqual(json.loads(command[command.index("--settings")+1])["claudeMdExcludes"], [])
+
+    def guided(self, files, sent):
+        worker = l.materialize({k: v.encode() for k, v in files.items()}, self.temp/"g")
+        with patch.object(guides, "request", return_value=sent) as asked:
+            return guides.verify(["client"], worker, worker, {}, self.temp/"profile"), asked.call_count
+
+    def test_guides_arrive_or_stop(self):
+        both = {"CLAUDE.md": "@AGENTS.md\n<!-- note -->\nOne\n", "AGENTS.md": "# Rules\n\n- Two\n"}
+        self.assertEqual(self.guided(both, "x One\n# Rules\n\n- Two"), (["CLAUDE.md", "AGENTS.md"], 1))
+
+    def test_guide_missing_stops(self):
+        self.refuses("guides_not_loaded:AGENTS.md", self.guided, {"CLAUDE.md": "One\n", "AGENTS.md": "Two\n"}, "One")
+
+    def test_project_without_guides_starts_nothing(self):
+        self.assertEqual(self.guided({"README.md": "x\n"}, ""), ([], 0))
+
+    def test_guides_outside_start_folder_stop(self):
+        self.refuses("guides_outside_start_folder", self.guided, {"sub/CLAUDE.md": "x\n"}, "x")
+
+    def test_guides_request_reads_what_the_client_sends(self):
+        program = ("import json,os,urllib.request as u\n"
+                   "body=json.dumps({'messages':[{'content':[{'text':'Rule á'}]}]}).encode()\n"
+                   "try: u.urlopen(u.Request(os.environ['ANTHROPIC_BASE_URL']+'/v1/messages?beta=true',data=body))\n"
+                   "except Exception: pass\n")
+        env = {k: v for k, v in os.environ.items() if k.upper() in p.probe.ENV_KEYS}
+        call = lambda code, name: guides.request([sys.executable, "-I", "-c", code], self.temp, env, self.temp/name)
+        self.assertEqual(call(program, "p1"), "Rule á")
+        self.refuses("guides_check_failed", call, "pass", "p2")
 
     def test_claude_refuses_inherited_guide(self):
         worker = l.materialize(FILES, self.temp/"w")

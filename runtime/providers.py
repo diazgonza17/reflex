@@ -13,6 +13,7 @@ import sys
 import time
 
 import client
+import guides
 import probe
 import quota
 
@@ -272,7 +273,11 @@ class Claude:
         temp.mkdir()
         relative = [Path(os.path.relpath(worker/name, cwd)).as_posix() for name in task["writable"]]
         require(not any(r.startswith("../") for r in relative), "writable_outside_start_folder")
-        settings = dict(disableAllHooks=True, permissions=dict(
+        siblings = sorted(p for p in worker.iterdir() if p.is_dir() and not (p.is_relative_to(cwd) or cwd.is_relative_to(p)))
+        # The restricted mode does not look for CLAUDE.md. Naming the start folder as an additional
+        # one loads it, with no extra access. Sibling guides stay out, as in a normal session.
+        settings = dict(disableAllHooks=True, claudeMdExcludes=[p.as_posix()+"/**" for p in siblings],
+                        permissions=dict(
             allow=[f"Edit(./{name})" for name in relative],
             deny=["Bash", "PowerShell", "WebFetch", "WebSearch", "Agent"]))
         command = [self.exe, "-p", "--restricted", "--strict-mcp-config", "--no-chrome",
@@ -280,12 +285,14 @@ class Claude:
                    "--tools", ",".join(self.tools), "--permission-mode", "dontAsk",
                    "--permission-prompts", "none", "--settings", json.dumps(settings),
                    "--model", setup["model"], "--effort", setup["effort"]]
-        for sibling in sorted(p for p in worker.iterdir() if p.is_dir() and p not in (cwd, *cwd.parents)):
-            command += ["--add-dir", str(sibling)]
+        for folder in (*siblings, cwd):
+            command += ["--add-dir", str(folder)]
         command += ["--output-format", "stream-json", "--verbose", "--", task["prompt"]]
+        env = dict(self.environment(temp), CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD="1")
+        loaded = guides.verify(command, worker, cwd, env, scratch/"guides-profile")
         # The operating system does not enforce this scope; a pilot must demonstrate it.
-        yield dict(command=command, env=self.environment(temp), settings=json.dumps(settings, sort_keys=True),
-                   checks=dict(inherited_guides=False, os_sandbox=False, permissions=None))
+        yield dict(command=command, env=env, settings=json.dumps(settings, sort_keys=True),
+                   checks=dict(inherited_guides=False, guides=loaded, os_sandbox=False, permissions=None))
 
     def interpret(self, path, worker, cwd, setup):
         events, invalid = lines(path)

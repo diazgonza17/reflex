@@ -17,7 +17,7 @@ import providers
 import record
 
 HERE = Path(__file__).resolve().parent
-RUNTIME = ("launch.py", "providers.py", "record.py", "capture.py", "client.py", "probe.py", "quota.py")
+RUNTIME = ("launch.py", "providers.py", "guides.py", "record.py", "capture.py", "client.py", "probe.py", "quota.py")
 SEALED = ("claim.json", "checks.json", "quota-before.json", "quota-after.json", "summary.json")
 MAX_FILE = 262144
 ID = "[A-Za-z][A-Za-z0-9_-]{0,47}"
