@@ -25,20 +25,70 @@ python -I -S -B reflex/runtime/suite.py grade proyecto/evals/suite.json --client
 | `resume` | Registra una autorización nueva para seguir después de un caso bloqueado. |
 
 - Las copias salen de Git, en las versiones de `repos`. Las claves son `.` para el propio repositorio o el nombre de una carpeta hermana. Lo que haya sin publicar en la carpeta de trabajo no entra.
-- Cada elemento de `sets` nombra un archivo con uno o varios casos y puede dar valores comunes. Un caso tiene `id`, `prompt` o `prompt_file`, `seconds`, `files` (patrones, con `!` para excluir), `sources` (partes de un documento por título, ítem o fila) y `editable` (lista exacta de archivos). Los criterios se quedan en el proyecto y nunca viajan.
+- Cada elemento de `sets` nombra con `folders` las carpetas de casos del [formato común](#formato-de-un-caso), por ejemplo `cases/*`, y puede dar valores comunes. Una carpeta nueva entra sola.
+- También puede nombrar con `file` un archivo con uno o varios casos en formato libre, sin control. Ahí un caso tiene `id`, `prompt` o `prompt_file`, `seconds`, `files` (patrones, con `!` para excluir), `sources` (partes de un documento por título, ítem o fila) y `editable` (lista exacta de archivos). Los criterios se quedan en el proyecto y nunca viajan.
 - `checks` fija el comando de prueba y, para cada corrida, qué cambios del agente se aplican y si tiene que pasar o fallar. `checks.files` suma archivos que solo necesitan las pruebas. `checks.link` enlaza las dependencias ya instaladas, sin copiarlas.
+- Un caso puede usar otra versión de un repositorio con su propio `repos`. Las demás salen de la suite.
 - Un cambio en los casos, las versiones o el comando cambia el identificador. Otra vuelta de lo mismo usa `--round` y otra aprobación. Un caso terminado espera el juicio de una persona.
 - [Guitracker](https://github.com/diazgonza17/guitracker/tree/main/evals) tiene un ejemplo. Probar con `python -I -S -B runtime/test_suite.py`, sin cuentas ni modelos.
 
+### Formato de un caso
+
+Es el mismo para preguntas y para código. `cases.py` lo controla en todas las acciones y se detiene si algo no cumple. Cada caso es una carpeta con su `id` como nombre. El nombre dice el área y el tema, sin adelantar la respuesta.
+
+| Archivo | Cuándo va |
+|---|---|
+| `task.md` | Siempre. Es la consigna, lo único del caso que recibe el agente junto con sus archivos |
+| `case.json` | Siempre |
+| `prueba-oculta.txt` | Si el resultado se puede comprobar con código y la consigna fija los nombres que usa la prueba. Comprueba solo lo que pide la consigna, pasa con el cambio y falla con el error |
+| `error-simulado.txt` | Solo si el error no se puede probar sobre el código original, que sale de Git. Hace fallar la prueba oculta |
+
+Ningún otro archivo. En `checks`, `add` los nombra sin ruta.
+
+| Campo | Qué es |
+|---|---|
+| `id`, `version` | `version` sube si cambian la consigna, los criterios o los archivos que recibe. Solo se comparan resultados de la misma versión |
+| `estado` | `vigente` o `archivado`. Uno archivado no corre ni se controla |
+| `mide` | Una frase |
+| `cwd`, `files` | Dónde arranca el agente y qué archivos recibe. `files` puede venir de la suite |
+| `criterios` | Cada uno con nombre. Todos tienen que salir de la consigna o de una regla que el agente recibe |
+| `falla_si` | Qué desaprueba aunque se cumpla lo demás |
+| `vigila` | Qué avisa `news`, con `sources`, `code` y `pending`. Si el caso queda fijo a propósito, `fijo` con el motivo |
+| `editable`, `checks` | Opcionales. Qué puede cambiar y cómo se comprueba. Con los dos, el agente puede [correr pruebas](#correr-pruebas-durante-una-evaluación) |
+| `respuesta`, `fuentes` | Opcionales. La respuesta esperada de una pregunta y en qué se apoya |
+| `repos`, `sources`, `seconds` | Opcionales. Otra versión del código, partes de documentos que recibe y tiempo propio |
+| `observar` | Opcional. Se anota y no desaprueba |
+| `no_cuenta` | Opcional. Qué no se tiene en cuenta al corregir |
+
+Las corridas van en un `corridas.json` por proyecto, al lado de `suite.json`, y no dentro del caso, porque anotar un resultado cambiaría el identificador del plan. Lo completa quien corrige. Reflex no lo lee.
+
+```json
+[{"fecha": "2026-01-31", "vuelta": 1, "contexto": "", "modelo": "", "esfuerzo": "", "repos": {},
+  "corrigio": "", "valido": "",
+  "casos": {"area-tema": {"version": 1, "paso": false, "cumplio": "3 de 4", "falto": ["nombre-del-criterio"]}}}]
+```
+
+Un caso es de regresión si aprobó las dos últimas vueltas. No se anota aparte.
+
 ### Preguntas reservadas
 
-`reserved.py` encadena un autor que escribe preguntas, un revisor, un participante por pregunta y un corrector. En pantalla solo muestra pasos y resultados por criterio, así quien mejora la documentación no ve las preguntas. El proyecto declara en `reserved` la guía con criterios e instrucciones, las preguntas ya usadas, los documentos y los tiempos.
+`reserved.py` encadena un autor que escribe preguntas, un revisor, un participante por pregunta y un corrector. En pantalla solo muestra pasos y resultados por criterio, así quien mejora la documentación no ve las preguntas. El proyecto declara en `reserved` la guía con criterios e instrucciones, los documentos y los tiempos. Las preguntas ya usadas son los casos en carpetas que tienen `respuesta`, o las de un archivo si declara `used`.
 
 ```bash
 python -I -S -B reflex/runtime/reserved.py plan proyecto/evals/suite.json --batch NOMBRE --revision COMMIT --client "$CLIENT" --private CARPETA
 ```
 
 La carpeta privada tiene que estar fuera del repositorio. `run` pide `--approved` y `--quota`, no repite pasos y deja `revision.md` para la revisión humana.
+
+## Qué usa cada recorrido
+
+| Recorrido | Piezas |
+|---|---|
+| Correr con Claude | `suite.py`, `cases.py`, `sources.py`, `launch.py`, `providers.py`, `guides.py`, `record.py`, `capture.py` |
+| Pruebas durante el trabajo | `run_tests.py` y `claude_tests.py` |
+| Comprobar al corregir | `suite.py` y `run_tests.py` |
+| Preguntas reservadas | `reserved.py` y las de correr con Claude |
+| Solo Codex | `client.py`, `quota.py` y `probe.py`. `providers.py` también los carga para Claude |
 
 ## Diagnóstico opcional de procesos
 
@@ -55,20 +105,15 @@ El segundo requiere un ejecutable de confianza en PATH o `--codex` con su ruta a
 
 Ningún comando inicia un modelo. El resultado cubre el proceso de shell probado. No certifica herramientas directas de un agente, autenticación, cuotas ni ejecución de campañas. La interfaz offline v0.1.1 funciona sin estos diagnósticos.
 
-## Cliente y ensayos experimentales
+## Cliente de Codex
 
 Los diagnósticos anteriores funcionan sin cuenta. Para una campaña autorizada, usar un perfil propio en `%LOCALAPPDATA%/Reflex/codex`. Desde un checkout de confianza en Windows, usar `python -I -S -B runtime/client.py login` en Git Bash y completar la página oficial. Si el ejecutable nativo no está en PATH, indicar su ruta absoluta de Windows con `--codex`. Los comandos `status` y `quota` consultan respectivamente la sesión local y el saldo de cuenta. No copiar credenciales. El perfil debe quedar fuera de Git.
 
-El adaptador del proyecto llama a `trial.py`. Ejecutar `python -I -S -B runtime/test_trial.py` para probar el supervisor con un proveedor simulado. Revisar el adaptador, sus fuentes y el motor antes de usarlos. Una huella identifica la versión, no sustituye autorización humana ni garantiza la confianza en su autor.
-
-- Planificar y comprobar cada perfil antes de aprobar. El perfil en vivo tiene solo lectura o permite editar README.md dentro de una copia temporal. El control sintético de shell y el contexto de permisos no demuestran por sí solos el comportamiento de herramientas directas.
-- Cada invocación en vivo consume una única posición antes de iniciar Codex. Un fallo no libera esa posición. No ejecutar en paralelo. La segunda necesita el recibo devuelto por la primera y revisión de los resultados. El supervisor bloquea cambios de alcance y errores de captura. El juicio semántico queda a cargo del revisor.
-- Guardar el recibo fuera de la carpeta de evidencias para verificar después. Es una huella de integridad, no una firma. Las capturas privadas quedan bajo `%LOCALAPPDATA%/Reflex/trials` y pueden contener datos sensibles. No publicar. Si el proceso se interrumpe antes de sellar, conservar el intento incompleto para revisión.
 - Los límites de segundos y bytes se aplican al proceso. Tokens y cuotas se observan entre intentos. La última ejecución puede superar el umbral. El saldo refleja toda la cuenta. La ausencia de ambas ventanas verificables bloquea el inicio.
 
 ## Lanzador de varios proveedores
 
-`launch.py`, `providers.py` y `record.py` ejecutan una secuencia fija de intentos con Codex y Claude, de a uno. `suite.py` y `reserved.py` los usan, y también se pueden llamar desde un adaptador propio. `trial.py` y los demás módulos conservan su contenido para quienes los fijan por huella. Probar con `python -I -S -B runtime/test_launch.py`, sin cuentas, red ni modelos. Las pruebas del lanzador requieren Windows.
+`launch.py`, `providers.py` y `record.py` ejecutan una secuencia fija de intentos con Codex y Claude, de a uno. `suite.py` y `reserved.py` los usan, y también se pueden llamar desde un adaptador propio. `capture.py`, `probe.py`, `quota.py` y `client.py` conservan su contenido para quienes los fijan por huella. Probar con `python -I -S -B runtime/test_launch.py`, sin cuentas, red ni modelos. Las pruebas del lanzador requieren Windows.
 
 | Función | Qué hace |
 |---|---|
@@ -92,11 +137,12 @@ El adaptador del proyecto llama a `trial.py`. Ejecutar `python -I -S -B runtime/
 
 ## Correr pruebas durante una evaluación
 
-`run_tests.py` le da al agente una sola acción, `run_tests`, sin argumentos. Es un servidor MCP local que vive mientras dura el intento. El comando y el tiempo máximo (hasta 100 segundos) los fija el proyecto en un JSON con `command` y `seconds`. Cualquier proveedor recibe la misma acción y la misma respuesta. Probar con `python -I -S -B runtime/test_run_tests.py`.
+`run_tests.py` le da al agente una sola acción, `run_tests`, sin argumentos. Es un servidor MCP local que vive mientras dura el intento. El comando y el tiempo máximo (hasta 100 segundos) salen de `checks` en un caso en carpeta. En el formato libre los fija el proyecto en un JSON con `command` y `seconds`. Cualquier proveedor recibe la misma acción y la misma respuesta. Probar con `python -I -S -B runtime/test_run_tests.py`.
 
 - Cada llamada copia la carpeta del agente y corre ahí. Los archivos que generan las pruebas no cuentan como cambios.
+- En un caso en carpeta enlaza las dependencias instaladas y suma los archivos de `checks.files`, que salen de Git. No nombra la prueba oculta. La copia va en `~/.reflex`, fuera de AppData.
 - No aísla. Las pruebas ejecutan código que el agente pudo editar, con los permisos del usuario. No reciben variables con credenciales y su perfil de usuario apunta a una carpeta vacía. Usarlo solo con casos propios y revisar el resultado.
 - `claude_tests.py` agrega la acción al adaptador de Claude sin editar `providers.py`. Mantiene bloqueada la consola. Si el servidor no se conecta, el intento queda bloqueado.
-- La huella de `launch.py` no cubre estos dos módulos. El adaptador del proyecto debe incluir `claude_tests.fingerprint(...)` en el `contract` del plan.
+- La huella de `launch.py` no cubre estos módulos ni `sources.py`. El adaptador del proyecto debe incluir `claude_tests.fingerprint(...)` en el `contract` del plan.
 - No está conectado a Codex, que ya puede correr pruebas en su terminal. Sumarlo solo si un proyecto lo necesita.
 - Claude 2.1.354 lo usó en un intento real el 23/12/2026. El cliente se conectó, llamó a la acción una vez y no hubo eventos desconocidos. Las pruebas pasaron en esa llamada, así que falta ver a un agente corregir a partir de un fallo.

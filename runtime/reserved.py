@@ -72,12 +72,16 @@ class Batch:
         require(set(self.seconds) == set(ROLES), "seconds")
         self.prompts, self.criteria = guide(here/own["guide"])
         self.files = sources.files(repo, args.revision, own["files"])
-        self.used = [c["prompt"] for c in json.loads(text(here/own["used"]))["casos"]]
+        # Questions already used: a file with all of them, or the cases in folders that have an answer.
+        self.used = ([c["prompt"] for c in json.loads(text(here/own["used"]))["casos"]] if "used" in own else
+                     [c["prompt"] for c in project.cases.values() if "respuesta" in c])
+        require(self.used, "used_questions")
         self.setup = dict(kind="claude", model=data["model"], effort=data["effort"],
                           min_remaining_pct=data["min_remaining_pct"], client_sha256=launch.file_sha(args.client))
         self.root, self.args, self.name = STATE/"launches", args, data["name"]
-        inputs = {n: launch.sha(suite.normalized(here/n)) for n in (project.path.name, own["guide"], own["used"])}
-        inputs.update({n: launch.sha(suite.normalized(HERE/n)) for n in ("reserved.py", "suite.py", "sources.py")})
+        inputs = {n: launch.sha(suite.normalized(here/n)) for n in (project.path.name, own["guide"], *([own["used"]] if "used" in own else []))}
+        inputs["used"] = launch.sha(json.dumps(self.used, ensure_ascii=False).encode())
+        inputs.update({n: launch.sha(suite.normalized(HERE/n)) for n in ("reserved.py", "suite.py", "sources.py", "cases.py")})
         self.plan = dict(tanda=args.batch, revision=args.revision, setup=self.setup, seconds=self.seconds,
                          minimum=self.minimum, max_sessions=3+len(self.criteria), retries=0, paid_extra=False,
                          runtime=launch.runtime(), inputs=inputs)

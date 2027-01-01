@@ -5,10 +5,12 @@ the same action and the same answer. Each call copies the workspace and runs the
 other test output never appear as changes by the agent. This is not a sandbox. The tests run
 code the agent may have edited, with the permissions of the current user.
 """
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,6 +19,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import capture
+import sources
 
 SERVER, TOOL = "checks", "run_tests"
 MAX_TEXT = 20000
@@ -47,12 +50,50 @@ def environment(folder):
     return dict(env, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", **{k: str(folder) for k in PROFILE})
 
 
-def run(command, seconds, workspace):
-    """Run once on a disposable copy. Returns the cause of an early stop, exit code and output."""
-    with tempfile.TemporaryDirectory(prefix="tests-", ignore_cleanup_errors=True) as temp:
-        temp = Path(temp).resolve()
+@contextmanager
+def linked(parent=None, link=None, prefix="tests-"):
+    """A disposable folder. Installed dependencies are linked in it, never copied."""
+    if parent:
+        Path(parent).mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=prefix, dir=parent)).resolve()
+    joint = folder/Path(link).name if link else None
+    try:
+        if link:
+            if not Path(link).is_dir():
+                raise ValueError("dependencies_missing")
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(joint), str(link)], check=True, capture_output=True,
+                           stdin=subprocess.DEVNULL)
+        yield folder
+    finally:
+        if joint and joint.is_junction():
+            os.rmdir(joint)  # Removes the link only, never the project's dependencies.
+        if not (joint and joint.exists()):
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def sweep(parent, hours=1):
+    """Folders left by a session that was cut. The link goes first: what it points to belongs to the project."""
+    for folder in Path(parent).glob("tests-*"):
+        if folder.is_dir() and time.time()-folder.stat().st_mtime > hours*3600:
+            for path in folder.iterdir():
+                if path.is_junction():
+                    os.rmdir(path)
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def run(command, seconds, workspace, link=None, folder=None, files=None):
+    """Run once on a disposable copy. Returns the cause of an early stop, exit code and output.
+
+    link: dependencies the program looks for in a parent folder. folder: where to make the copy.
+    files: fixed files only the tests need (repo, commit, patterns). They never replace the agent's.
+    """
+    with linked(folder, link) as temp:
         copy, profile = temp/"copy", temp/"profile"
         shutil.copytree(workspace, copy, symlinks=True)
+        for name, data in (sources.files(files["repo"], files["commit"], files["patterns"]) if files else {}).items():
+            if not (path := copy/name).exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
         profile.mkdir()
         clock, chunks, guard = time.monotonic(), [b""], threading.Lock()
         process, job = capture.start_child(command, copy, environment(profile))

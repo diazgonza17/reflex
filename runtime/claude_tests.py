@@ -7,13 +7,14 @@ import re
 
 import providers
 import run_tests
+import sources
 
 NAME = f"mcp__{run_tests.SERVER}__{run_tests.TOOL}"
 
 
 def fingerprint(setting):
-    """Put this in the plan's contract: launch.runtime() does not cover these two modules."""
-    code = [(Path(m).read_bytes().replace(b"\r\n", b"\n")) for m in (run_tests.__file__, __file__)]
+    """Put this in the plan's contract: launch.runtime() does not cover these modules."""
+    code = [(Path(m).read_bytes().replace(b"\r\n", b"\n")) for m in (run_tests.__file__, sources.__file__, __file__)]
     return hashlib.sha256(b"\0".join([*code, json.dumps(setting, sort_keys=True).encode()])).hexdigest()
 
 

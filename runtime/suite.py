@@ -27,6 +27,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import cases
 import claude_tests
 import launch
 import providers
@@ -51,8 +52,22 @@ class Suite:
         self.own, self.commits = own, self.data["repos"]
         self.repos = {key: own if key == "." else own.parent/key for key in self.commits}
         self.used, self.cases, self.trees = {self.path.name: launch.sha(normalized(self.path))}, {}, {}
+        self.homes = {}  # Where the extra files of each case's checks are.
         for group in self.data["sets"]:
-            self.load(group)
+            self.gather(group) if "folders" in group else self.load(group)
+
+    def gather(self, group):
+        """Cases in folders. A new folder enters without touching suite.json; an archived one stays out."""
+        found = cases.folders(self.path.parent, group["folders"])
+        require(found, f"no cases in {group['folders']}")
+        for folder in found:
+            if (case := cases.load(folder, {k: v for k, v in group.items() if k != "folders"})) is None:
+                continue
+            require(case["id"] not in self.cases, "case_repeated")
+            require(set(case.get("repos", {})) <= set(self.commits), f"{folder.name}: repos not in the suite")
+            for path in folder.iterdir():
+                self.track(path)
+            self.cases[case["id"]], self.homes[case["id"]] = case, folder
 
     def load(self, group):
         path = (self.path.parent/group["file"]).resolve()
@@ -65,27 +80,31 @@ class Suite:
             require(case["id"] not in self.cases, "case_repeated")
             if "prompt" not in case:
                 case["prompt"] = self.track(path.parent/case["prompt_file"]).decode("utf8")
-            self.cases[case["id"]] = case
+            self.cases[case["id"]], self.homes[case["id"]] = case, self.path.parent
+
+    def at(self, case):
+        """Fixed commits of a case: those of the suite, unless it needs another one."""
+        return {**self.commits, **case.get("repos", {})}
 
     def track(self, path):
         data = normalized(path)
         self.used[os.path.relpath(path, self.own.parent).replace("\\", "/")] = launch.sha(data)
         return data
 
-    def tree(self, key, patterns):
-        at = (key, tuple(patterns))
+    def tree(self, key, commit, patterns):
+        at = (key, commit, tuple(patterns))
         if at not in self.trees:
-            self.trees[at] = sources.files(self.repos[key], self.commits[key], patterns)
+            self.trees[at] = sources.files(self.repos[key], commit, patterns)
         return self.trees[at]
 
     def task(self, case):
         """Files, prompt and permissions the agent gets. Criteria never travel."""
-        prefix = lambda key: "" if list(self.commits) == ["."] else key+"/"
+        commits, prefix = self.at(case), lambda key: "" if list(self.commits) == ["."] else key+"/"
         files = {prefix(k)+n: d for k, patterns in case.get("files", {}).items()
-                 for n, d in self.tree(k, patterns).items()}
+                 for n, d in self.tree(k, commits[k], patterns).items()}
         for key, documents in case.get("sources", {}).items():
             for name, picks in documents.items():
-                content = sources.text(self.repos[key], self.commits[key], name)
+                content = sources.text(self.repos[key], commits[key], name)
                 files[prefix(key)+name] = ("\n\n".join(sources.extract(content, p) for p in picks)+"\n").encode()
         cwd = case.get("cwd", ".")
         writable = [n if cwd == "." else f"{cwd}/{n}" for n in case.get("editable", case.get("allowed_edits", []))]
@@ -94,13 +113,28 @@ class Suite:
     def ground(self, case, files):
         """Fixed files for grading: what the agent got plus what only the checks need, such as images."""
         prefix = "" if case.get("cwd", ".") == "." else case["cwd"]+"/"
-        more = self.tree(prefix[:-1] or ".", case["checks"]["files"]) if case["checks"].get("files") else {}
+        key = prefix[:-1] or "."
+        more = self.tree(key, self.at(case)[key], case["checks"]["files"]) if case["checks"].get("files") else {}
         return {**{prefix+n: d for n, d in more.items()}, **files}
 
     def tests(self, case):
-        """Setting of the run_tests action, only for cases that may edit."""
+        """Setting of the run_tests action, only for cases that may edit. A case in a folder uses the command
+        of its checks, without the extra files: the agent never learns that a hidden test exists."""
+        if not case.get("editable", case.get("allowed_edits")):
+            return None
+        if "vigila" in case:
+            if not (checks := case.get("checks")):
+                return None
+            key = case["cwd"]
+            setting = dict(command=command(checks, self.repos[key]), seconds=checks["seconds"])
+            require(0 < setting["seconds"] <= run_tests.MAX_SECONDS, "tests_setting")
+            if checks.get("files"):
+                setting["files"] = dict(repo=str(self.repos[key]), commit=self.at(case)[key], patterns=checks["files"])
+            if checks.get("link"):
+                setting.update(link=str(self.repos[key]/checks["link"]), folder=str(STATE))
+            return setting
         name = case.get("tests")
-        if not name or not case.get("editable", case.get("allowed_edits")):
+        if not name:
             return None
         path = self.path.parent/name
         self.track(path)
@@ -109,16 +143,16 @@ class Suite:
     def plan(self, client, turn=1):
         tasks = {name: self.task(case) for name, case in self.cases.items()}
         settings = {n: claude_tests.fingerprint(s) for n, c in self.cases.items() if (s := self.tests(c))}
-        for case in self.cases.values():
+        for name, case in self.cases.items():
             for step in (case.get("checks") or {}).get("runs", []):
-                for name in step.get("add", {}).values():
-                    self.track(self.path.parent/name)
+                for extra in step.get("add", {}).values():
+                    self.track(self.homes[name]/extra)
         setup = dict(kind="claude", model=self.data["model"], effort=self.data["effort"],
                      min_remaining_pct=self.data["min_remaining_pct"], client_sha256=launch.file_sha(client))
         slots = [dict(id=n, case=n, provider="Claude", seconds=c["seconds"], budget_seconds=c["seconds"])
                  for n, c in self.cases.items()]
         contract = dict(commits=self.commits, project=dict(sorted(self.used.items())), tests=settings, paid_extra=False,
-                        engine={n: launch.sha(normalized(HERE/n)) for n in ("suite.py", "sources.py")})
+                        engine={n: launch.sha(normalized(HERE/n)) for n in ("suite.py", "sources.py", "cases.py")})
         limits = dict(max_slots=len(slots), provider_seconds=sum(s["seconds"] for s in slots), output_bytes=OUTPUT)
         return launch.plan(f"{self.data['name']}-{turn}", tasks, slots, dict(Claude=setup), contract, limits), tasks
 
@@ -141,6 +175,7 @@ def run(suite, spec, tasks, approved, connect, state, report=print):
     """Unused cases in order. A clean one is released without a verdict; a blocked one stops the suite."""
     root, previous = Path(state)/"launches", None
     folder, done = receipts(state, spec)
+    run_tests.sweep(state)
     for slot in spec["slots"]:
         name = slot["id"]
         if name in done:
@@ -172,21 +207,20 @@ def stored(state, spec, name):
 @contextmanager
 def workshop(state, link=None):
     """A folder outside AppData. Dependencies are linked in the parent, where Node looks for them."""
-    Path(state).mkdir(parents=True, exist_ok=True)
-    folder, before = Path(tempfile.mkdtemp(prefix="checks-", dir=state)), tempfile.tempdir
-    joint = folder/link.name if link else None
-    try:
-        if link:
-            require(link.is_dir(), "dependencies_missing")
-            subprocess.run(["cmd", "/c", "mklink", "/J", str(joint), str(link)], check=True, capture_output=True)
-        tempfile.tempdir = str(folder)
-        yield folder
-    finally:
-        tempfile.tempdir = before
-        if joint and joint.is_junction():
-            os.rmdir(joint)  # Removes the link only, never the project's dependencies.
-        if not (joint and joint.exists()):
-            shutil.rmtree(folder, ignore_errors=True)
+    before = tempfile.tempdir
+    with run_tests.linked(state, link, "checks-") as folder:
+        try:
+            tempfile.tempdir = str(folder)
+            yield folder
+        finally:
+            tempfile.tempdir = before
+
+
+def command(checks, repo):
+    """The program belongs to the project or to the system."""
+    found = [part.replace("{repo}", str(repo)) for part in checks["command"]]
+    program = Path(repo)/found[0]
+    return [str(program) if program.is_file() else shutil.which(found[0]) or found[0], *found[1:]]
 
 
 def grade(case, files, changed, repo, home, state):
@@ -195,9 +229,7 @@ def grade(case, files, changed, repo, home, state):
     inside = (lambda n: n) if cwd == "." else (lambda n: n[len(cwd)+1:] if n.startswith(cwd+"/") else None)
     local = lambda group: {inside(n): d for n, d in group.items() if inside(n)}
     files, changed, result = local(files), local(changed), {}
-    command = [part.replace("{repo}", str(repo)) for part in checks["command"]]
-    program = Path(repo)/command[0]
-    command[0] = str(program) if program.is_file() else shutil.which(command[0]) or command[0]
+    program = command(checks, repo)
     with workshop(state, Path(repo)/checks["link"] if checks.get("link") else None) as folder:
         for i, step in enumerate(checks["runs"]):
             part = {n: d for n, d in changed.items() if sources.chosen(n, step["changes"])} if step["changes"] else {}
@@ -206,7 +238,7 @@ def grade(case, files, changed, repo, home, state):
                 continue
             extra = {n: (home/p).read_bytes() for n, p in step.get("add", {}).items()}
             tree = launch.materialize(files, folder/f"tree-{i}", {**part, **extra})
-            done = run_tests.run([*command, *step.get("args", [])], checks["seconds"], tree)
+            done = run_tests.run([*program, *step.get("args", [])], checks["seconds"], tree)
             passed = done["exit_code"] == 0
             result[step["name"]] = dict(expected=step["expect"], as_expected=done["cause"] is None and
                                         passed == (step["expect"] == "pass"), exit_code=done["exit_code"],
@@ -240,7 +272,10 @@ def main():
         for key, count in sources.update(suite.repos).items():
             if count:
                 print(f"{key}: your copy is {count} commits behind. Comparing with the published version.")
-        found = {n: sources.review(c, suite.repos, suite.commits) for n, c in suite.cases.items() if "sources" in c}
+        found = {n: sources.review(w, suite.repos, suite.at(c)) for n, c in suite.cases.items() if (w := cases.watched(c))}
+        for name, case in suite.cases.items():
+            if reason := case.get("vigila", {}).get("fijo"):
+                print(f"{name}: fixed on purpose. {reason}")
         for name, notes in found.items():
             print(f"{name}: "+("news. Decide before running." if notes else "no news."))
             print("".join(f"  {note}\n" for note in notes), end="")
@@ -254,7 +289,10 @@ def main():
     if args.action == "plan":
         result = dict(sha256=launch.identity(spec), name=spec["name"], commits=suite.commits, setup=spec["setups"],
                       cases={s["id"]: dict(seconds=s["seconds"], files=len(tasks[s["id"]]["files"]),
-                                           editable=len(tasks[s["id"]]["writable"])) for s in spec["slots"]},
+                                           editable=len(tasks[s["id"]]["writable"]),
+                                           tests=bool(suite.tests(suite.cases[s["id"]])),
+                                           **({"repos": r} if (r := suite.cases[s["id"]].get("repos")) else {}))
+                             for s in spec["slots"]},
                       total_seconds=spec["limits"]["provider_seconds"], agent_runs=0, authorizes_execution=False)
     elif args.action == "check":
         name = next(r["slot"] for r in launch.status(spec, root)["slots"] if r["state"] == "unused")
@@ -283,7 +321,7 @@ def main():
                 return 0
             case = suite.cases[args.case]
             repo = suite.repos[case["cwd"] if case.get("cwd", ".") != "." else "."]
-            result = grade(case, suite.ground(case, files), changed, repo, suite.path.parent, STATE)
+            result = grade(case, suite.ground(case, files), changed, repo, suite.homes[args.case], STATE)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

@@ -75,6 +75,41 @@ class Tool(Base):
         self.assertLess(len(text), r.MAX_TEXT+200)
         self.assertIn("the end", text)
 
+    def test_dependencies_and_fixed_files(self):
+        """Like a Node project: dependencies in a parent folder and files the agent does not have."""
+        repo, state = self.temp/"repo", self.temp/"state"
+        (repo/"modules").mkdir(parents=True)
+        (repo/"modules/keep.txt").write_text("installed")
+        for name, content in (("image.txt", "fixed"), ("check.py", "original")):
+            (repo/name).write_text(content)
+        git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C",
+                                         str(repo), *a], check=True, capture_output=True).stdout.decode().strip()
+        git("init", "-q")
+        git("add", "image.txt", "check.py")
+        git("commit", "-qm", "first")
+        setting = self.setting("print(open('../modules/keep.txt').read(), open('image.txt').read())")
+        setting.update(link=str(repo/"modules"), folder=str(state),
+                       files=dict(repo=str(repo), commit=git("rev-parse", "HEAD"), patterns=["*.txt", "*.py"]))
+        before = capture.snapshot(self.work)
+        self.assertIn("installed fixed", self.result(setting))
+        self.assertEqual(capture.snapshot(self.work), before)
+        self.assertEqual(list(state.iterdir()), [])
+        self.assertTrue((repo/"modules/keep.txt").exists())
+        setting["link"] = str(repo/"missing")
+        self.assertIn("result=unavailable", self.result(setting))
+
+    def test_sweep_keeps_linked_dependencies(self):
+        modules, left = self.temp/"modules", self.temp/"state/tests-x"
+        modules.mkdir()
+        (modules/"keep.txt").write_text("x")
+        left.mkdir(parents=True)
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(left/"modules"), str(modules)], check=True, capture_output=True)
+        r.sweep(left.parent)
+        self.assertTrue(left.exists())
+        r.sweep(left.parent, hours=-1)
+        self.assertFalse(left.exists())
+        self.assertTrue((modules/"keep.txt").exists())
+
     def test_project_setting(self):
         path = self.temp/"tests.json"
         for data in (dict(command=["check.py"], seconds=101), dict(command=[], seconds=5),

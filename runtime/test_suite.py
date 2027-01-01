@@ -9,6 +9,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import cases
 import launch
 import reserved
 import sources
@@ -142,6 +143,107 @@ class Project(unittest.TestCase):
             self.assertTrue((folder/"node_modules/keep.txt").exists())
         self.assertFalse(folder.exists())
         self.assertTrue((modules/"keep.txt").exists())
+
+
+class Folders(Project):
+    """The format of README.md: one folder per case."""
+    def setUp(self):
+        super().setUp()
+        (self.repo/"code.py").write_bytes(b"value = 3\n")
+        git(self.repo, "commit", "-qam", "second")
+        self.latest = sources.git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        base = dict(version=1, estado="vigente", mide="x", cwd=".", files={".": ["*.py"]}, criterios=dict(a="SECRET"),
+                    falla_si="SECRET", vigila=dict(fijo="old code"))
+        hidden = {"check.py": "prueba-oculta.txt"}
+        self.code = dict(base, id="fix-value", repos={".": self.commit}, editable=["code.py"], checks=dict(
+            command=[sys.executable, "-B", "check.py"], seconds=20, runs=[
+                dict(name="solution", changes=["code.py"], add=hidden, expect="pass"),
+                dict(name="original", changes=[], add=hidden, expect="fail")]))
+        self.question = dict(base, id="ask-value", respuesta="1", observar=dict(b="SECRET"),
+                             vigila=dict(sources={".": {"guide.md": [dict(title="Rules")]}}))
+
+    def write(self, case, **files):
+        folder = self.repo/"evals/cases"/case["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder/"case.json").write_text(json.dumps(case), encoding="utf8")
+        for name, content in dict({"task.md": say()}, **files).items():
+            (folder/name).write_text(content, encoding="utf8")
+        return folder
+
+    def suite(self):
+        self.write(self.code, **{"task.md": say(["edit", "code.py", "value = 2\n"]),
+                                 "prueba-oculta.txt": "import runpy\nassert runpy.run_path('code.py')['value'] == 2\n"})
+        self.write(self.question)
+        self.write(dict(id="old", estado="archivado", anything=1))
+        (self.repo/"evals/suite.json").write_text(json.dumps(dict(
+            name="demo", model="fixture-1", effort="low", min_remaining_pct=10, repos={".": self.latest},
+            sets=[dict(folders="cases/*", seconds=20)])), encoding="utf8")
+        return suite.Suite(self.repo/"evals/suite.json")
+
+    def test_agent_gets_fixed_files_without_criteria(self):
+        made = self.suite()
+        self.assertEqual(sorted(made.cases), ["ask-value", "fix-value"])
+        given = {n: made.task(c) for n, c in made.cases.items()}
+        self.assertEqual(given["fix-value"]["files"], {"code.py": b"value = 1\n"})
+        self.assertEqual(given["ask-value"]["files"], {"code.py": b"value = 3\n"})
+        self.assertNotIn("SECRET", repr(given))
+        setting = made.tests(made.cases["fix-value"])
+        self.assertNotIn("oculta", json.dumps(setting))
+        self.assertIsNone(made.tests(made.cases["ask-value"]))
+
+    def test_run_grade_and_never_repeat(self):
+        ok, made, spec, tasks, lines = self.go()
+        self.assertTrue(ok, lines)
+        root, ran, receipt = suite.stored(self.state, spec, "fix-value")
+        case, files = made.cases["fix-value"], tasks["fix-value"]["files"]
+        result = suite.grade(case, made.ground(case, files), launch.outbox(ran, "fix-value", receipt, root), self.repo,
+                             made.homes["fix-value"], self.state)
+        self.assertTrue(all(r["as_expected"] for r in result.values()), result)
+
+    test_block_stops_until_authorized = None  # Same engine as above.
+
+    def test_approval_and_changed_inputs(self):
+        sha = lambda: launch.identity(self.suite().plan(Path(sys.executable))[0])
+        before = sha()
+        self.question["criterios"] = dict(a="other")
+        changed = sha()
+        self.code["repos"] = {".": self.latest}
+        self.assertEqual(len({before, changed, sha()}), 3)
+
+    def test_news(self):
+        made = self.suite()
+        self.assertIsNone(cases.watched(made.cases["fix-value"]))
+        look = lambda: sources.review(cases.watched(made.cases["ask-value"]), made.repos,
+                                      made.at(made.cases["ask-value"]), "HEAD")
+        self.assertEqual(look(), [])
+        (self.repo/"guide.md").write_bytes(GUIDE.replace("Beta: b", "Beta: c").encode())
+        git(self.repo, "commit", "-qam", "changed")
+        self.assertIn("Changed: guide.md", "\n".join(look()))
+
+    def test_ill_formed_stops(self):
+        hidden = {"prueba-oculta.txt": "x"}
+        runs = self.code["checks"]["runs"]
+        simulated = dict(self.code, checks=dict(self.code["checks"], runs=[runs[0], dict(
+            runs[1], add={**runs[1]["add"], "code.py": "error-simulado.txt"})]))
+        for number, (case, files, problem) in enumerate((
+                (dict(self.question, tipo="x"), {}, "unknown fields"),
+                ({k: v for k, v in self.question.items() if k != "falla_si"}, {}, "missing fields"),
+                (dict(self.question, criterios=["a"]), {}, "criterion"),
+                (dict(self.question, estado="Passed 2 of 2"), {}, "estado"),
+                (dict(self.question, vigila={}), {}, "vigila"),
+                (self.question, {"notes.md": "x"}, "unexpected files"),
+                (self.question, hidden, "must exist and be used"),
+                (self.code, {}, "must exist and be used"),
+                (dict(self.code, checks=dict(self.code["checks"], runs=runs[:1])), hidden, "must fail with the error"),
+                (self.code, {**hidden, "error-simulado.txt": "x"}, "must exist and be used"),
+                (simulated, {**hidden, "error-simulado.txt": "x"}, None))):
+            with self.subTest(number):
+                folder = self.write(dict(case, id=f"case-{number}"), **files)
+                if problem:
+                    with self.assertRaisesRegex(ValueError, problem):
+                        cases.load(folder, {})
+                else:
+                    self.assertEqual(cases.load(folder, {})["id"], folder.name)
 
 
 class Reserved(unittest.TestCase):
