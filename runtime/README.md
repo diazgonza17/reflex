@@ -32,6 +32,32 @@ python -I -S -B reflex/runtime/suite.py grade proyecto/evals/suite.json --client
 - Un cambio en los casos, las versiones o el comando cambia el identificador. Otra vuelta de lo mismo usa `--round` y otra aprobación. Un caso terminado espera el juicio de una persona.
 - [Guitracker](https://github.com/diazgonza17/guitracker/tree/main/evals) tiene un ejemplo. Probar con `python -I -S -B runtime/test_suite.py`, sin cuentas ni modelos.
 
+### Corregir una vuelta
+
+`review.py` corrige las respuestas terminadas en otras sesiones, que solo leen. Usa el modelo de la suite. Son una sesión para todas las preguntas y una por cada caso con archivos editables.
+
+```bash
+python -I -S -B reflex/runtime/review.py checks proyecto/evals/suite.json --round 1
+python -I -S -B reflex/runtime/review.py plan proyecto/evals/suite.json --round 1 --client "$CLIENT"
+python -I -S -B reflex/runtime/review.py run proyecto/evals/suite.json --round 1 --client "$CLIENT" --quota cuota.json --approved "$PLAN"
+python -I -S -B reflex/runtime/review.py report proyecto/evals/suite.json --round 1
+python -I -S -B reflex/runtime/review.py reveal proyecto/evals/suite.json --round 1
+```
+
+| Acción | Qué hace |
+|---|---|
+| `checks` | Corre las comprobaciones de todos los casos de código y guarda el resultado. Ejecuta código que escribió el agente, así que primero hay que leer los cambios con `show` |
+| `plan` | Muestra las sesiones y el identificador que hay que aprobar. No inicia nada |
+| `run` | Corre las sesiones del corrector. No repite una terminada |
+| `report` | Escribe `sample.md` y `review.md` en `~/.reflex/reviews/` |
+| `reveal` | Muestra lo que puso el corrector en la muestra. Se usa después de que corrigió la persona |
+
+- El corrector recibe la consigna, los criterios, la respuesta esperada, lo que hizo el agente, el resultado de las pruebas y los mismos documentos. No recibe corridas anteriores.
+- Por criterio responde `cumple`, `no cumple` o `no comprobable`, que es lo que hay que mirar en pantalla. Si cumple, copia la frase, la línea o el nombre de la prueba que lo demuestra. Si el script no lo encuentra, el criterio queda `dudoso`. También queda dudoso el caso que el corrector aprueba con una prueba que no salió como se esperaba.
+- Un criterio que pide que algo no pase no tiene frase que copiar. El corrector explica qué revisó y el informe lo marca aparte.
+- `sample.md` tiene una pregunta y un caso de código, sin la nota del corrector. Se eligen antes de conocer el resultado, así la persona no sabe si aprobaron. `review.md` tiene todo lo demás que no aprobó.
+- `--answers` sirve para una vuelta cuyos casos tenían otro nombre.
+
 ### Formato de un caso
 
 Es el mismo para preguntas y para código. `cases.py` lo controla en todas las acciones y se detiene si algo no cumple. Cada caso es una carpeta con su `id` como nombre. El nombre dice el área y el tema, sin adelantar la respuesta.
@@ -64,9 +90,11 @@ Las corridas van en un `corridas.json` por proyecto, al lado de `suite.json`, y 
 
 ```json
 [{"fecha": "2026-01-31", "vuelta": 1, "contexto": "", "modelo": "", "esfuerzo": "", "repos": {},
-  "corrigio": "", "valido": "",
+  "corrigio": "", "valido": "", "muestra": {"casos": ["area-tema"], "criterios": 4, "coincidieron": 4},
   "casos": {"area-tema": {"version": 1, "paso": false, "cumplio": "3 de 4", "falto": ["nombre-del-criterio"]}}}]
 ```
+
+`muestra` dice en cuántos criterios coincidieron la persona y el corrector. Si no coinciden, vale lo que puso la persona.
 
 Un caso es de regresión si aprobó las dos últimas vueltas. No se anota aparte.
 
@@ -86,7 +114,7 @@ La carpeta privada tiene que estar fuera del repositorio. `run` pide `--approved
 |---|---|
 | Correr con Claude | `suite.py`, `cases.py`, `sources.py`, `launch.py`, `providers.py`, `guides.py`, `record.py`, `capture.py` |
 | Pruebas durante el trabajo | `run_tests.py` y `claude_tests.py` |
-| Comprobar al corregir | `suite.py` y `run_tests.py` |
+| Corregir | `review.py`, `suite.py`, `run_tests.py` y las de correr con Claude |
 | Preguntas reservadas | `reserved.py` y las de correr con Claude |
 | Solo Codex | `client.py`, `quota.py` y `probe.py`. `providers.py` también los carga para Claude |
 

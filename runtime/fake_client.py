@@ -50,7 +50,7 @@ for i, (action, name, *text) in enumerate(script.get("do", [])):
 for event in script.get("events", []):
     out(**event)
 if claude:
-    out(type="result", subtype="success", is_error=script.get("error", False), result="fixture reply",
+    out(type="result", subtype="success", is_error=script.get("error", False), result=script.get("reply", "fixture reply"),
         usage=dict(input_tokens=use, cache_read_input_tokens=30, cache_creation_input_tokens=10, output_tokens=5),
         permission_denials=denials)
 else:

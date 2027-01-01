@@ -1,4 +1,4 @@
-"""suite.py, sources.py and reserved.py with a fictional project and client. No accounts, network or models."""
+"""suite.py, sources.py, reserved.py and review.py with a fictional project and client. No accounts, network or models."""
 import argparse
 import json
 from pathlib import Path
@@ -12,6 +12,7 @@ sys.path.insert(0, str(HERE))
 import cases
 import launch
 import reserved
+import review
 import sources
 import suite
 from test_launch import FakeClaude, reading
@@ -244,6 +245,111 @@ class Folders(Project):
                         cases.load(folder, {})
                 else:
                     self.assertEqual(cases.load(folder, {})["id"], folder.name)
+
+
+class Graded(Folders):
+    """review.py over a finished round. The grader is scripted through the same fictional client."""
+    def setUp(self):
+        super().setUp()
+        self.answer = "It is 1.\nNothing was edited."
+        self.code["criterios"], self.code["editable"] = dict(value="SECRET", screen="see it"), ["code.py"]
+        self.code["falla_si"] = "broken"
+
+    def suite(self):
+        made = super().suite()
+        self.write(self.question, **{"task.md": json.dumps(dict(do=[], reply=self.answer))})
+        return suite.Suite(made.path)
+
+    def review(self, **marks):
+        """Finished round, its checks and the grader's sessions, with the given replies."""
+        ok, made, *_ = self.go()
+        self.assertTrue(ok)
+        found = review.Review(made.path, "1", state=self.state)
+        with self.assertRaisesRegex(ValueError, "run checks first"):
+            found.plan(Path(sys.executable))
+        found.checks(lambda line: None)
+        spec, tasks = found.plan(Path(sys.executable))
+        self.sheets = {n: json.loads(t["files"]["material/casos.json"]) for n, t in tasks.items()}
+        self.tasks = tasks
+        for name, task in tasks.items():
+            task["prompt"] = json.dumps(dict(do=[], reply=marks[name]))
+            spec["cases"][name]["prompt"] = task["prompt"]
+        client = lambda setting: FakeClaude(sys.executable, self.root/"profile", reading())
+        with self.assertRaisesRegex(ValueError, "exact_approval_required"):
+            found.run(spec, tasks, "0"*64, client, lambda line: None)
+        self.assertTrue(found.run(spec, tasks, launch.identity(spec), client, lambda line: None))
+        return found
+
+    @staticmethod
+    def reply(name, criteria, **more):
+        return json.dumps(dict(casos=[dict(dict(id=name, criterios={k: dict(resultado=r, donde=w, frase=f, motivo=m)
+            for k, (r, w, f, m) in criteria.items()}, cae_en_falla=False, dudoso=False, motivo="", errores_aparte=""), **more)]))
+
+    def test_circuit(self):
+        found = self.review(**{
+            "questions": self.reply("ask-value", dict(a=("cumple", "respuesta", "It is 1", ""))),
+            "fix-value": self.reply("fix-value", dict(value=("cumple", "pruebas", "solution", ""),
+                                                      screen=("no comprobable", "", "", "MARK")))})
+        self.assertEqual({n: m["resultado"] for n, m in found.marks().items()},
+                         {"ask-value": "aprobado", "fix-value": "falta mirar"})
+        sheet = self.sheets["fix-value"][0]
+        self.assertIn("+value = 2", sheet["cambios"])
+        self.assertTrue(sheet["pruebas"]["solution"]["salio_como_se_esperaba"])
+        self.assertEqual(self.tasks["fix-value"]["files"]["code.py"], b"value = 2\n")
+        self.assertEqual((self.tasks["fix-value"]["writable"], self.sheets["questions"][0]["respuesta_esperada"]), ([], "1"))
+        shown = found.report()
+        self.assertEqual((sorted(shown["sample"]), shown["results"]), (["ask-value", "fix-value"], {}))
+        pages = "".join((found.folder/n).read_text("utf8") for n in ("sample.md", "review.md"))
+        self.assertIn("It is 1.", pages)
+        for hidden in ("MARK", "falta mirar", "No comprobable", "aprobado"):
+            self.assertNotIn(hidden, pages)
+        found.sample = lambda: ["ask-value"]
+        self.assertEqual(found.report()["results"], {"fix-value": "falta mirar"})
+        page = (found.folder/"review.md").read_text("utf8")
+        for text in ("## fix-value: falta mirar", "**No comprobable.** MARK", "+value = 2", "Falta la muestra: ask-value"):
+            self.assertIn(text, page)
+
+    def test_unconfirmed_is_doubtful(self):
+        found = self.review(questions="not json", **{"fix-value": self.reply("fix-value", {})})
+        self.assertEqual({m["resultado"] for m in found.marks().values()}, {"dudoso"})
+        good = ("cumple", "cambio", "value = 2", "")
+        judge = lambda value, **more: found.judge("fix-value", json.loads(self.reply("fix-value", dict(
+            value=value, screen=("cumple", "ausencia", "", "looked")), **more))["casos"][0])["resultado"]
+        for value, more, expected in (
+                (good, {}, "aprobado"), (("cumple", "cambio", "value = 7", ""), {}, "dudoso"),
+                (("cumple", "respuesta", "", ""), {}, "dudoso"), (("cumple", "pruebas", "other", ""), {}, "dudoso"),
+                (("cumple", "ausencia", "", ""), {}, "dudoso"), (("maybe", "cambio", "value = 2", ""), {}, "dudoso"),
+                (("no cumple", "", "", "missing"), {}, "no aprobado"), (good, dict(cae_en_falla=True), "no aprobado"),
+                (good, dict(dudoso=True), "dudoso")):
+            with self.subTest(value=value, **more):
+                self.assertEqual(judge(value, **more), expected)
+        titled = ("cumple", "pruebas", "value is two", "")
+        self.assertEqual(judge(titled), "dudoso")
+        found.work["fix-value"]["changed"]["code.test.py"] = b"def test(): 'value is two'"
+        self.assertEqual(judge(titled), "aprobado")
+        path = found.folder/"checks/fix-value.json"
+        kept = json.loads(path.read_text("utf8"))
+        kept["result"]["solution"]["as_expected"] = False
+        path.write_text(json.dumps(kept), encoding="utf8")
+        self.assertEqual((judge(good), judge(titled)), ("dudoso", "dudoso"))
+
+    def test_round_with_other_names(self):
+        _, made, spec, *_ = self.go()
+        moved = self.repo/"evals/cases"
+        self.question["id"], self.code["id"] = "new-ask", "new-fix"
+        import shutil
+        shutil.rmtree(moved)
+        self.suite()
+        places = {"new-ask": [spec["name"], "ask-value"], "new-fix": [spec["name"], "fix-value"]}
+        found = review.Review(made.path, "old-1", places, self.state)
+        self.assertEqual(found.groups(), {"questions": ["new-ask"], "new-fix": ["new-fix"]})
+        self.assertIn("+value = 2", found.work["new-fix"]["diff"])
+        with self.assertRaisesRegex(ValueError, "no finished answer"):
+            review.Review(made.path, "1", state=self.state)
+
+    test_agent_gets_fixed_files_without_criteria = test_run_grade_and_never_repeat = None
+    test_approval_and_changed_inputs = test_news = test_ill_formed_stops = None
+    test_linked_dependencies_survive = None
 
 
 class Reserved(unittest.TestCase):
