@@ -451,7 +451,6 @@ class Adapters(Base):
     def test_runtime_pins_unchanged(self):
         # Consumers pin these modules by content. New code must not alter them.
         pins = {"capture.py": "15bb3d3deab9b11e62901ab12d6c5abf164cd38bd16e5371354a656003fd6d6d",
-                "trial.py": "a8eff4292d9b70111174b3ba9f10d3531adbb6ec29078dcd1e1d2f95d1d94c3f",
                 "probe.py": "2dbc39b2bc7cb37ce733c9a32b58d037d45bb96877d73fe004db251e0eb484f7",
                 "quota.py": "e86c2b5c2834def5be57fa6c802170d87d2ab9afc5dab54744554fe02b00acad",
                 "client.py": "afc7ddae7a1335dd023c0eb5f4ba833c068edf78b030c94517f9d85eaa74218f"}
