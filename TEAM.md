@@ -1,6 +1,6 @@
 # Evaluaciones en equipo
 
-El proyecto consumidor mantiene las tareas, el resultado que considera correcto y la entrada para colaboradores. Reflex aporta herramientas. Cada persona usa su propia cuenta y el presupuesto acordado. La demostración reproducible está en [Guitracker](https://github.com/diazgonza17/guitracker/tree/main/evals).
+El proyecto consumidor mantiene las tareas, el resultado que considera correcto y la entrada para colaboradores. Reflex aporta herramientas. Cada persona usa su propia cuenta y el presupuesto acordado. Hay un ejemplo en [Guitracker](https://github.com/diazgonza17/guitracker/tree/main/evals).
 
 ## Quién decide
 

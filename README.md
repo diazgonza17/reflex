@@ -42,7 +42,7 @@ La [guía de colaboración](TEAM.md) distribuye responsabilidades, explica cómo
 
 ## Ejemplo de uso
 
-[Evaluaciones de documentación de Guitracker](https://github.com/diazgonza17/guitracker/tree/main/evals) incluye una integración de ejemplo con dos casos y pruebas sintéticas. Los casos viven en el proyecto que los mantiene.
+[Las evaluaciones de Guitracker](https://github.com/diazgonza17/guitracker/tree/main/evals) tienen seis casos en el [formato común](runtime/README.md#formato-de-un-caso), uno con prueba oculta. Los casos viven en el proyecto que los mantiene.
 
 ## Diagnóstico opcional
 
