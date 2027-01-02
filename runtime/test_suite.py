@@ -5,12 +5,15 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cases
 import launch
+import margin
 import reserved
 import review
 import sources
@@ -144,6 +147,65 @@ class Project(unittest.TestCase):
             self.assertTrue((folder/"node_modules/keep.txt").exists())
         self.assertFalse(folder.exists())
         self.assertTrue((modules/"keep.txt").exists())
+
+
+class Quota(unittest.TestCase):
+    """The reading of each session decides whether the next one starts. The fixture floor is 10 % free."""
+    setUp, suite = Project.setUp, Project.suite
+
+    def go(self, used=5, seen=None):
+        made, lines = self.suite(), []
+        spec, tasks = made.plan(Path(sys.executable))
+        client = lambda setting: FakeClaude(sys.executable, self.root/"profile", reading(used, seen))
+        ok = suite.run(made, spec, tasks, launch.identity(spec), client, self.state, lines.append)
+        spent = [s["slot"] for s in launch.status(spec, self.state/"launches")["slots"] if s["state"] != "unused"]
+        return ok, [json.loads(line) for line in lines], spent
+
+    def script(self, name, **more):
+        self.prompts[name] = json.dumps(dict(json.loads(self.prompts[name]), **more))
+
+    def test_stops_at_the_floor_and_resumes(self):
+        self.script("Q1", used=60)
+        self.script("Q2", used=91)
+        old = time.time()-60
+        ok, lines, spent = self.go(seen=old)
+        self.assertFalse(ok)
+        self.assertEqual(spent, ["Q1", "Q2"])
+        self.assertEqual(lines[0]["quota"], dict(five_hour=60, five_hour_before=5, weekly=10))
+        self.assertEqual(lines[1]["quota"]["five_hour_before"], 60)
+        self.assertEqual((lines[2]["stopped"], lines[2]["next"]), ("quota_unverified_or_low", "E1"))
+        # A manual reading older than the last session does not hide what that session reported.
+        ok, lines, spent = self.go(seen=old)
+        self.assertEqual((ok, len(lines), spent), (False, 1, ["Q1", "Q2"]))
+        ok, lines, spent = self.go()
+        self.assertEqual((ok, [x["slot"] for x in lines], spent), (True, ["E1"], ["Q1", "Q2", "E1"]))
+
+    def test_exact_floor_passes_and_weekly_counts(self):
+        self.script("Q1", used=90)
+        self.script("Q2", weekly=91)
+        ok, lines, spent = self.go(seen=time.time()-60)
+        self.assertEqual((ok, spent), (False, ["Q1", "Q2"]))
+
+    def test_unreported_quota_stops(self):
+        self.script("Q1", used=None)
+        ok, lines, spent = self.go(seen=time.time()-60)
+        self.assertEqual((ok, spent, lines[-1]["next"]), (False, ["Q1"], "Q2"))
+
+    def test_reserved_sessions_use_the_last_reading(self):
+        made = object.__new__(reserved.Batch)
+        quota = self.root/"quota.json"
+        quota.write_text(json.dumps(reading(5, time.time()-60)))
+        made.args = argparse.Namespace(batch="t", quota=quota, client=Path(sys.executable), profile=self.root/"profile")
+        made.files, made.seconds = {"doc.md": b"x"}, dict(participante=20)
+        made.setup = dict(kind="claude", model="fixture-1", effort="low", min_remaining_pct=10,
+                          client_sha256=launch.file_sha(Path(sys.executable)))
+        made.root, made.name, made.id, made.folder, made.seen = self.state/"launches", "demo", "id", self.root/"private", None
+        with mock.patch.object(reserved.launch.providers, "Claude", FakeClaude), mock.patch("builtins.print"):
+            made.session("p-r1", json.dumps(dict(used=91)))
+            with self.assertRaisesRegex(ValueError, "quota_unverified_or_low"):
+                made.session("p-r2", json.dumps(dict(used=91)))
+        self.assertEqual(margin.shown(made.seen)["five_hour"], 91)
+        self.assertIsNone(made.load("sesion-p-r2.json"))
 
 
 class Folders(Project):
@@ -317,6 +379,8 @@ class Graded(Folders):
             value=value, screen=("cumple", "ausencia", "", "looked")), **more))["casos"][0])["resultado"]
         for value, more, expected in (
                 (good, {}, "aprobado"), (("cumple", "cambio", "value = 7", ""), {}, "dudoso"),
+                (("cumple", "cambio", "+value = 2", ""), {}, "aprobado"),
+                (("cumple", "cambio", "-value = 2", ""), {}, "dudoso"),
                 (("cumple", "respuesta", "", ""), {}, "dudoso"), (("cumple", "pruebas", "other", ""), {}, "dudoso"),
                 (("cumple", "ausencia", "", ""), {}, "dudoso"), (("maybe", "cambio", "value = 2", ""), {}, "dudoso"),
                 (("no cumple", "", "", "missing"), {}, "no aprobado"), (good, dict(cae_en_falla=True), "no aprobado"),

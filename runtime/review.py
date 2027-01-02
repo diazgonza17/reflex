@@ -174,7 +174,8 @@ class Review:
 
     def judge(self, name, grade):
         work, runs = self.work[name], self.checked(name)
-        lines = [x[1:] for x in work["diff"].splitlines() if x[:1] in "+-" and x[:3] not in ("+++", "---")]
+        # A changed line may be quoted with its + or - sign, or without it.
+        lines = [y for x in work["diff"].splitlines() if x[:1] in "+-" and x[:3] not in ("+++", "---") for y in (x, x[1:])]
         # The title of one test counts only if every check came out as expected.
         titles = [d.decode("utf8", "replace") for n, d in {**work["files"], **work["changed"]}.items()
                   if "test" in Path(n).name] if runs and all(r["as_expected"] for r in runs.values()) else []

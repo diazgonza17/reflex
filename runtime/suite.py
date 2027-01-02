@@ -5,7 +5,8 @@
 news    fetches and tells what changed since the fixed commits. Exit 1 if there is something to decide.
 plan    prints the plan and its hash. Starts nothing.
 check   prepares the first unused case and checks client, session and quota.
-run     needs the approved hash. Runs the unused cases in order and stops at the first blocked one.
+run     needs the approved hash. Runs the unused cases in order and stops at the first blocked one, or
+        before the next one when the quota left is under the minimum. Run it again to go on.
 status  shows the cases already spent.
 show    prints an answer and its diff.
 grade   runs the project's own checks on separate copies. Read the diff first: it runs the agent's code.
@@ -30,6 +31,7 @@ sys.path.insert(0, str(HERE))
 import cases
 import claude_tests
 import launch
+import margin
 import providers
 import run_tests
 import sources
@@ -172,23 +174,37 @@ def keep(folder, name, value):
 
 
 def run(suite, spec, tasks, approved, connect, state, report=print):
-    """Unused cases in order. A clean one is released without a verdict; a blocked one stops the suite."""
-    root, previous = Path(state)/"launches", None
+    """Unused cases in order. A clean one is released without a verdict; a blocked one stops the suite.
+
+    Claude's quota is checked before each one, with the newest reading. Low or unknown stops without using the case.
+    """
+    root, previous, last = Path(state)/"launches", None, None
     folder, done = receipts(state, spec)
     run_tests.sweep(state)
     for slot in spec["slots"]:
         name = slot["id"]
         if name in done:
             require("release" in done[name], "blocked_case_needs_authorization")
-            previous = done[name]["release"]
+            previous, last = done[name]["release"], name
             continue
         case = suite.cases[slot["case"]]
-        summary = launch.dispatch("run", spec, name, tasks[name]["files"], connect(suite.tests(case)), root,
-                                  approved, previous)
+        client = connect(suite.tests(case))
+        manual = hasattr(client, "reading")  # Codex reads its own quota before each session.
+        if manual:
+            client.reading = margin.newest(client.reading, margin.seen(root, spec, last) if last else None)
+            floor = spec["setups"][slot["provider"]]["min_remaining_pct"]
+            if not providers.sufficient(client.reading, floor):
+                report(json.dumps(dict(stopped="quota_unverified_or_low", next=name, free_needed=floor,
+                                       quota=margin.shown(client.reading))))
+                return False
+        summary = launch.dispatch("run", spec, name, tasks[name]["files"], client, root, approved, previous)
+        last = name
         entry = dict(receipt=summary["receipt"], status=summary["status"])
         keep(folder, name, entry)
-        report(json.dumps({k: summary[k] for k in ("slot", "status", "causes", "seconds", "usage", "changed",
-                                                   "denials")}, ensure_ascii=False))
+        line = {k: summary[k] for k in ("slot", "status", "causes", "seconds", "usage", "changed", "denials")}
+        if manual:
+            line["quota"] = margin.shown(margin.seen(root, spec, name), client.reading)
+        report(json.dumps(line, ensure_ascii=False))
         if summary["status"] != "needs_review":
             return False
         previous = launch.release(spec, name, summary["receipt"], "continue", "suite",

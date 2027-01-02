@@ -47,6 +47,10 @@ for i, (action, name, *text) in enumerate(script.get("do", [])):
         else:
             out(type="item.completed", item=dict(id=f"i{i}", type="file_change", changes=[
                 dict(path=target, kind="update")], status="failed" if action == "denied" else "completed"))
+if claude and script.get("used", 10) is not None:
+    window = lambda used, hours: dict(utilization=used/100, resetsAt=time.time()+3600*hours)
+    out(type="rate_limit_event", rate_limit_info=dict(isUsingOverage=False, unifiedWindows=dict(
+        five_hour=window(script.get("used", 10), 2), seven_day=window(script.get("weekly", 10), 48))))
 for event in script.get("events", []):
     out(**event)
 if claude:

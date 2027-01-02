@@ -14,6 +14,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import launch
+import margin
 import sources
 import suite
 
@@ -78,7 +79,7 @@ class Batch:
         require(self.used, "used_questions")
         self.setup = dict(kind="claude", model=data["model"], effort=data["effort"],
                           min_remaining_pct=data["min_remaining_pct"], client_sha256=launch.file_sha(args.client))
-        self.root, self.args, self.name = STATE/"launches", args, data["name"]
+        self.root, self.args, self.name, self.seen = STATE/"launches", args, data["name"], None
         inputs = {n: launch.sha(suite.normalized(here/n)) for n in (project.path.name, own["guide"], *([own["used"]] if "used" in own else []))}
         inputs["used"] = launch.sha(json.dumps(self.used, ensure_ascii=False).encode())
         inputs.update({n: launch.sha(suite.normalized(HERE/n)) for n in ("reserved.py", "suite.py", "sources.py", "cases.py")})
@@ -116,13 +117,16 @@ class Batch:
                            dict(max_slots=1, provider_seconds=seconds, output_bytes=suite.OUTPUT))
         if done is None:
             quota = json.loads(self.args.quota.read_bytes()) if self.args.quota else None
-            client = launch.providers.Claude(self.args.client, self.args.profile, quota)
+            # La lectura más nueva, que suele ser la que informó la sesión anterior.
+            client = launch.providers.Claude(self.args.client, self.args.profile, margin.newest(quota, self.seen))
             # La aprobación es la de la tanda. Cada paso depende del anterior y no puede fijarse antes.
             done = launch.dispatch("run", spec, "s", files, client, self.root, launch.identity(spec))
             self.save(f"sesion-{stage}.json", done)
         summary = launch.verify(spec, "s", done["receipt"], self.root)
+        self.seen = margin.seen(self.root, spec, "s")
         print(json.dumps(dict(paso=stage, estado=summary["status"], causas=summary["causes"],
-                              segundos=summary["seconds"], uso=summary["usage"])), flush=True)
+                              segundos=summary["seconds"], uso=summary["usage"],
+                              cuota=margin.shown(self.seen))), flush=True)
         require(summary["overage"] is not True, "paid_overage")
         if summary["status"] != "needs_review":
             require(role == "participante", "session_blocked")
